@@ -18,11 +18,11 @@ Open http://127.0.0.1:4173. Vercel: Root Directory `./`, Framework Other, empty 
 
 Use the visible Preview as switch. Navigation follows the selected role. All original website links remain in Patient navigation, with additions in an automatic More menu or mobile hamburger.
 
-- Patient: symptom search UI, automatic photo slides, existing treatments/editorial sections, gallery, sample Google-style review cards, sample Pune address/map. Booking: current-week Monday-Sunday slots in India time, mobile number, name/symptoms, generated demo OTP, verification, printable designer receipt. Past/occupied slots are disabled and the week refreshes while open. OTP expires after five minutes; five failed attempts require a new code.
-- Doctor: patient name/ID search in the same search position, multiple visit tickets, symptoms, editable medication/visit notes, printable visit records and receipts, appointment list/cancellation, patient removal, and a hospital letterpad. Type and draw on the same sheet with mouse/stylus, then print both layers. Hide About Us/Photos and remove site photos.
+- Patient: local symptom-to-condition reference matching with NHS source links and symptoms prefilled into booking, automatic photo slides, existing treatments/editorial sections, gallery, sample Google-style review cards, sample Pune address/map. Booking: current-week Monday-Sunday slots in India time, mobile number, name/symptoms, generated demo OTP, verification, printable designer receipt. Past/occupied slots are disabled and the week refreshes while open. OTP expires after five minutes; five failed attempts require a new code.
+- Doctor: patient name/ID search in the same search position, multiple visit tickets, symptoms, editable medication/visit notes, printable visit records and receipts, appointment list/cancellation, patient removal, and a hospital letterpad. Type, draw, erase ink, or use Ruler to draw a straight line on the same sheet. Save prescription explicitly to a selected patient. The patient record has a Prescriptions button showing every saved version, with Open and Print. Unsaved drafts reset whenever the letterpad is reopened; old patient-linked autosaved notes migrate to saved sheets. Drawing uses incremental canvas updates rather than replaying all previous strokes on each pointer move. Hide About Us/Photos and remove site photos.
 - Admin: all Doctor tools, switches for every section/navigation link and individual treatment/journal/FAQ/custom card. Content studio adds cards, nav links and sample reviews, edits hospital/address details, and removes sections/cards/navigation/reviews/photos/patients/notes. Deletion log records actor/time, restores items, and permanently removes archived copies.
 
-Every cancellation, removal, letterpad clear, and permanent-delete requires typing the exact word `delete`. Closing an unfinished booking uses the same confirmation. Normal navigation and closing read-only previews do not remove data.
+Every cancellation, removal, letterpad clear, and permanent-delete requires typing the exact word `delete`. Closing an unfinished booking with the cross, Escape, or backdrop dismisses it directly. Actual appointment cancellation and deletions still require typed confirmation. Normal navigation and closing read-only previews do not remove data.
 
 ## Demo boundaries
 
@@ -40,3 +40,5 @@ Review cards are marked as samples, not real Google testimonials. Doctor identit
 - `download-assets.py`: original asset sources. Stock photos/fonts are served locally; sample map loads Google Maps.
 
 The ignored `aranya-ayurveda/` directory is the separate Sites publishing checkout. GitHub repository root is the source used for Vercel.
+
+Symptom matches are an incomplete reference index, not a diagnosis, probability estimate, or full triage system. Condition cards link to NHS sources; urgent search terms show emergency guidance. Search has no network or model request. The compact Doctor view has a distinct staff background and Welcome, Doctor heading. Literal zero latency is not promised.

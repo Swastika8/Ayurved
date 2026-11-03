@@ -70,7 +70,7 @@ const treatments = {
 
 function showDetail(html, onReady) {
   $('#detail-content').innerHTML = html;
-  details.showModal();
+  if (!details.open) details.showModal();
   document.body.classList.add('dialog-open');
   details.scrollTop = 0;
   if (onReady) onReady();

@@ -29,7 +29,7 @@ export function can(role, action) {
 export function seedState(now = new Date()) {
   const week=currentWeek(now), today=indiaDate(now);
   return {
-    version:2, hospital:'Swasthyam', removed:[], notes:{}, trash:[], cards:[],
+    version:2, hospital:'Swasthyam', removed:[], notes:{}, prescriptions:[], trash:[], cards:[],
     navigation:[['home','Home','home'],['about','About Us','approach'],['treatments','Treatments','treatments'],['faqs','FAQs','faqs'],['reviews','Reviews','reviews'],['photos','Photos','photos'],['story','Our story','approach'],['doctor','Our doctor','doctors'],['journal','Journal','journal'],['contact','Contact','contact'],['consultation','Book a consultation','booking']].map(([id,label,target])=>({id,label,target})),
     visibility:{approach:true,photos:true},
     address:{title:'Swasthyam Ayurvedic Hospital',text:'Lane 5, Koregaon Park, Pune, Maharashtra 411001',hours:'Monday–Sunday · 9:00 am–5:30 pm (sample)'},
@@ -48,8 +48,8 @@ export function softDelete(state,kind,id,role) {
   let payload;
   if(kind==='patient') {
     const p=state.patients.find(p=>p.id===id); if(!p) return;
-    payload={patient:p,appointments:state.appointments.filter(a=>a.patientId===id),note:state.notes[id]};
-    state.patients=state.patients.filter(p=>p.id!==id); state.appointments=state.appointments.filter(a=>a.patientId!==id);delete state.notes[id];
+    payload={patient:p,appointments:state.appointments.filter(a=>a.patientId===id),note:state.notes[id],prescriptions:(state.prescriptions||[]).filter(rx=>rx.patientId===id)};
+    state.patients=state.patients.filter(p=>p.id!==id); state.appointments=state.appointments.filter(a=>a.patientId!==id);state.prescriptions=(state.prescriptions||[]).filter(rx=>rx.patientId!==id);delete state.notes[id];
   } else if(kind==='appointment') {
     const a=state.appointments.find(a=>a.id===id);if(!a || a.status==='cancelled') return;
     payload={...a};a.status='cancelled';
@@ -65,7 +65,7 @@ export function softDelete(state,kind,id,role) {
 export function restoreEntry(state,id) {
   const entry=state.trash.find(x=>x.id===id);if(!entry)return;
   const {kind,target,payload}=entry;
-  if(kind==='patient') {if(!state.patients.some(p=>p.id===target))state.patients.push(payload.patient);payload.appointments.forEach(a=>{if(!state.appointments.some(x=>x.id===a.id))state.appointments.push(a);});if(payload.note)state.notes[target]=payload.note;}
+  if(kind==='patient') {if(!state.patients.some(p=>p.id===target))state.patients.push(payload.patient);payload.appointments.forEach(a=>{if(!state.appointments.some(x=>x.id===a.id))state.appointments.push(a);});if(payload.note)state.notes[target]=payload.note;state.prescriptions||=[];(payload.prescriptions||[]).forEach(rx=>{if(!state.prescriptions.some(x=>x.id===rx.id))state.prescriptions.push(rx);});}
   else if(kind==='appointment') {const i=state.appointments.findIndex(a=>a.id===target);if(i>=0)state.appointments[i]=payload;else if(state.patients.some(p=>p.id===payload.patientId))state.appointments.push(payload);else throw new Error('Restore the patient first.');}
   else if(kind==='note')state.notes[target]=payload;
   else if(['nav','card','review'].includes(kind)){const key=({nav:'navigation',card:'cards',review:'reviews'})[kind];if(!state[key].some(x=>x.id===target))state[key].splice(payload.index,0,payload.item);}
