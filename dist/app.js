@@ -1,102 +1,24 @@
 const $ = (selector, root = document) => root.querySelector(selector);
 const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
 
-// All interactions are browser-local. There are no analytics, APIs, or form requests.
-const booking = $('#booking-dialog');
 const details = $('#detail-dialog');
-const bookingForm = $('#booking-form');
 const menuToggle = $('.menu-toggle');
 const navigation = $('#main-nav');
-
 function setMenu(open) {
   navigation.classList.toggle('open', open);
   menuToggle.setAttribute('aria-expanded', String(open));
   menuToggle.setAttribute('aria-label', open ? 'Close navigation' : 'Open navigation');
 }
 menuToggle.addEventListener('click', () => setMenu(menuToggle.getAttribute('aria-expanded') !== 'true'));
-$$('#main-nav a').forEach(link => link.addEventListener('click', () => setMenu(false)));
 document.addEventListener('keydown', event => { if (event.key === 'Escape') setMenu(false); });
 document.addEventListener('click', event => {
-  if (!event.target.closest('.site-header')) setMenu(false);
+  if (!event.target.closest('.site-header') || event.target.closest('#main-nav a')) setMenu(false);
 });
 window.matchMedia('(min-width: 961px)').addEventListener('change', event => { if (event.matches) setMenu(false); });
-
-function todayLocal() {
-  const today = new Date();
-  return `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
-}
-
-function resetBooking() {
-  bookingForm.reset();
-  $('#booking-content').hidden = false;
-  $('#booking-success').hidden = true;
-  booking.setAttribute('aria-labelledby', 'booking-title');
-  $('#success-message').textContent = '';
-  $('#appointment-summary').replaceChildren();
-  bookingForm.elements.date.min = todayLocal();
-  bookingForm.elements.date.setCustomValidity('');
-}
-
-function openBooking(interest) {
-  if (details.open) details.close();
-  setMenu(false);
-  resetBooking();
-  if (interest && [...bookingForm.elements.interest.options].some(option => option.value === interest)) {
-    bookingForm.elements.interest.value = interest;
-  }
-  booking.showModal();
-  document.body.classList.add('dialog-open');
-}
-
-$$('[data-book]').forEach(button => button.addEventListener('click', () => openBooking()));
-$$('dialog').forEach(dialog => {
-  $('.dialog-close', dialog).addEventListener('click', () => dialog.close());
-  dialog.addEventListener('click', event => {
-    if (event.target !== dialog) return;
-    const bounds = dialog.getBoundingClientRect();
-    if (event.clientX < bounds.left || event.clientX > bounds.right || event.clientY < bounds.top || event.clientY > bounds.bottom) dialog.close();
-  });
-  dialog.addEventListener('close', () => {
-    if (!$$('dialog[open]').length) document.body.classList.remove('dialog-open');
-    if (dialog === booking) resetBooking();
-  });
-});
-
-bookingForm.elements.date.addEventListener('input', () => {
-  const date = bookingForm.elements.date;
-  date.setCustomValidity(date.value && date.value < todayLocal() ? 'Please choose today or a future date.' : '');
-});
-bookingForm.addEventListener('submit', event => {
-  event.preventDefault();
-  if (!bookingForm.reportValidity()) return;
-  const formData = new FormData(bookingForm);
-  const name = String(formData.get('name')).trim();
-  if (!name) {
-    bookingForm.elements.name.setCustomValidity('Please enter your name.');
-    bookingForm.elements.name.reportValidity();
-    return;
-  }
-  const date = new Date(`${formData.get('date')}T12:00:00`);
-  const formattedDate = new Intl.DateTimeFormat('en-IN', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }).format(date);
-  $('#success-message').textContent = `Thank you, ${name}. Here’s what your consultation could look like.`;
-  const summary = $('#appointment-summary');
-  const title = document.createElement('strong');
-  title.textContent = formData.get('interest');
-  const timing = document.createElement('span');
-  timing.textContent = `${formattedDate} · ${formData.get('time')}`;
-  const type = document.createElement('span');
-  type.textContent = `${formData.get('visit')} consultation · Preview only`;
-  summary.replaceChildren(title, timing, type);
-  $('#booking-content').hidden = true;
-  $('#booking-success').hidden = false;
-  booking.setAttribute('aria-labelledby', 'success-title');
-  booking.scrollTop = 0;
-  $('#booking-done').focus();
-  // Clear personal details immediately after rendering the local preview.
-  bookingForm.reset();
-});
-bookingForm.elements.name.addEventListener('input', () => bookingForm.elements.name.setCustomValidity(''));
-$('#booking-done').addEventListener('click', () => booking.close());
+function openBooking(interest) { window.SwasthyamDemo?.openBooking(interest); }
+document.addEventListener('click', event => { if(event.target.closest('[data-book]')) openBooking(); });
+$('.dialog-close', details).addEventListener('click', () => details.close());
+details.addEventListener('close', () => { if(!document.querySelector('dialog[open]')) document.body.classList.remove('dialog-open'); });
 
 $$('[data-filter]').forEach(button => button.addEventListener('click', () => {
   $$('[data-filter]').forEach(filter => {
@@ -104,7 +26,7 @@ $$('[data-filter]').forEach(button => button.addEventListener('click', () => {
     filter.classList.toggle('active', active);
     filter.setAttribute('aria-pressed', String(active));
   });
-  $$('.treatment-card').forEach(card => { card.hidden = button.dataset.filter !== 'all' && card.dataset.category !== button.dataset.filter; });
+  $$('.treatment-card').forEach((card,i) => { card.hidden = window.SwasthyamDemo?.isRemoved('content', `treatment-${i}`) || window.SwasthyamDemo?.isHidden('content', `treatment-${i}`) || (button.dataset.filter !== 'all' && card.dataset.category !== button.dataset.filter); });
 }));
 
 const treatments = {
@@ -186,7 +108,7 @@ $$('[data-article]').forEach(button => button.addEventListener('click', () => {
 
 const info = {
   philosophy: `<div class="eyebrow">THE SWASTHYAM WAY</div><h2 id="detail-title">A little closer<br>to <em>yourself.</em></h2><p>At Swasthyam Ayurvedic Hospital, our approach begins with a simple idea: care should begin with the person.</p><p>The experience brings together time-honoured Ayurvedic traditions, a calm environment, and space for thoughtful conversations. It makes room for your questions and respects your existing care.</p><h3>Listen. Understand. Guide.</h3><p>We see the first consultation as a starting point, rather than a promise of an outcome. Your care choices should feel clear, individual, and considered.</p><span class="demo-label">This is a website preview. Booking is a demonstration; the doctor’s details and hospital contact information are to be added.</span>`,
-  privacy: `<div class="eyebrow">YOUR PRIVACY</div><h2 id="detail-title">A private, local<br><em>preview.</em></h2><p>This demonstration site has no analytics, advertising trackers, contact API, or booking backend. Form entries are used only to display the sample appointment summary on this page.</p><p>The form is reset after that preview and again when the booking dialog closes. No form data is sent to a clinic, saved to local storage, or emailed. Photos and fonts are served with this website.</p><p>The hosting service may process ordinary request information necessary to serve this site.</p>`,
+  privacy: `<div class="eyebrow">YOUR PRIVACY</div><h2 id="detail-title">A private, local<br><em>preview.</em></h2><p>This demonstration site has no analytics, advertising trackers, contact API, or booking backend. Form entries create browser-local demo patient records and receipts.</p><p>You can inspect the same demo records from the Doctor and Admin views. Role switching is a UI preview, not secure authentication. Demo bookings, patient notes, and content edits are saved in this browser’s local storage. Use fictional information; no form data is sent to a clinic or emailed. Photos and fonts are served with this website.</p><p>The hosting service may process ordinary request information necessary to serve this site.</p>`,
   website: `<div class="eyebrow">ABOUT THIS WEBSITE</div><h2 id="detail-title">A fresh expression<br>of <em>Ayurvedic care.</em></h2><p>This website preview for Swasthyam Ayurvedic Hospital presents Ayurvedic care, a single-doctor introduction, and a sample booking experience.</p><p>All branding, copy, styling, and interface code were created for this concept. None of the reference clinic’s photos are used. The images are independent Unsplash stock photos used as placeholders.</p><p>The doctor’s name, professional details, and hospital location are to be added. The portrait is a stock photo placeholder. The sample booking flow does not create a real appointment.</p>`
 };
 $$('[data-info]').forEach(button => button.addEventListener('click', () => showDetail(`<div class="detail-body">${info[button.dataset.info]}</div>`)));
@@ -199,6 +121,9 @@ const slides = [
 let slideIndex = 0;
 function showSlide(next) {
   slideIndex = (next + slides.length) % slides.length;
+  let attempts = 0;
+  while (window.SwasthyamDemo?.isRemoved('photo', slides[slideIndex].image) && attempts < slides.length) { slideIndex = (slideIndex + 1) % slides.length; attempts++; }
+  $('#hero-image').hidden = attempts === slides.length;
   const slide = slides[slideIndex];
   $('.hero h1').innerHTML = slide.title;
   $('#hero-image').src = `assets/${slide.image}.jpg`;
@@ -206,6 +131,7 @@ function showSlide(next) {
   $('.image-caption').textContent = slide.label;
   $('#slide-count').innerHTML = `0${slideIndex + 1} <i>/ 03</i>`;
 }
+window.SwasthyamSlides = { slides, showSlide };
 $('#hero-prev').addEventListener('click', () => showSlide(slideIndex - 1));
 $('#hero-next').addEventListener('click', () => showSlide(slideIndex + 1));
 
@@ -223,4 +149,3 @@ const navObserver = new IntersectionObserver(entries => {
 }, { rootMargin: '-15% 0px -60% 0px', threshold: 0 });
 $$('main section[id]').forEach(section => navObserver.observe(section));
 $('#year').textContent = new Date().getFullYear();
-resetBooking();

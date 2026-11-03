@@ -1,33 +1,42 @@
 # Swasthyam Ayurvedic Hospital
 
-A responsive Ayurvedic clinic UI inspired by the information architecture of [Alok Clinic](https://www.alokclinic.com/). Original interface, copy, and branding in forest green, terracotta, warm ivory, and muted sage. No reference-site photography is used.
+A responsive Ayurvedic hospital website and Patient, Doctor, and Admin demo in forest green, terracotta, and warm ivory. Independent stock photos are placeholders.
 
-## Run locally
+## Run and deploy
 
-Requires Node.js 20 or newer. No dependencies or build step.
+Node.js 20+; no dependencies or build step.
 
 ```sh
 npm start
+npm run check
+npm test
 ```
 
-Open `http://127.0.0.1:4173`. Serve the `dist` directory on any static host for deployment. Run `npm run check` for JavaScript syntax validation.
+Open http://127.0.0.1:4173. Vercel: Root Directory `./`, Framework Other, empty Build Command, Output Directory `dist`. Static hosts must serve `.mjs` as JavaScript.
 
-## Included
+## Three role previews
 
-- Responsive desktop, tablet, and mobile layouts
-- Accessible mobile navigation and manually controlled hero slides
-- Six treatment cards with category filters and detail dialogs
-- One doctor introduction with a stock portrait placeholder, three readable journal articles, and FAQ accordions
-- Booking preview with date and form validation, a local confirmation summary, focus management, and no data submission
-- Locally bundled stock photos and fonts; no runtime asset CDN dependencies
-- Reduced motion support, keyboard focus states, native modal focus containment, and skip navigation
+Use the visible Preview as switch. Navigation follows the selected role. All original website links remain in Patient navigation, with additions in an automatic More menu or mobile hamburger.
 
-## Demo content
+- Patient: symptom search UI, automatic photo slides, existing treatments/editorial sections, gallery, sample Google-style review cards, sample Pune address/map. Booking: current-week Monday-Sunday slots in India time, mobile number, name/symptoms, generated demo OTP, verification, printable designer receipt. Past/occupied slots are disabled and the week refreshes while open. OTP expires after five minutes; five failed attempts require a new code.
+- Doctor: patient name/ID search in the same search position, multiple visit tickets, symptoms, editable medication/visit notes, printable visit records and receipts, appointment list/cancellation, patient removal, and a hospital letterpad. Type and draw on the same sheet with mouse/stylus, then print both layers. Hide About Us/Photos and remove site photos.
+- Admin: all Doctor tools, switches for every section/navigation link and individual treatment/journal/FAQ/custom card. Content studio adds cards, nav links and sample reviews, edits hospital/address details, and removes sections/cards/navigation/reviews/photos/patients/notes. Deletion log records actor/time, restores items, and permanently removes archived copies.
 
-The hospital is Swasthyam and the site presents one doctor. The doctor’s name, professional details, portrait, hospital location, and visiting hours still need to be supplied. The current portrait is an independent stock photo placeholder. Booking is a browser-only demo: no appointment is sent, no email is generated, and no entries are persisted. Replace sample content and integrate a real booking service before using this for an actual clinic.
+Every cancellation, removal, letterpad clear, and permanent-delete requires typing the exact word `delete`. Closing an unfinished booking uses the same confirmation. Normal navigation and closing read-only previews do not remove data.
 
-## Assets
+## Demo boundaries
 
-Photos are independent Unsplash placeholder assets. The reproducible source URLs are listed in `download-assets.py`. Fonts are DM Sans and DM Serif Display, downloaded from Google Fonts and served locally. Neither photos nor fonts are loaded from the reference clinic.
+No passwords, backend, real RBAC, database, SMS, payments, or Google Reviews API are connected. Role restrictions are a front-end preview and cannot protect real medical records. Use fictional information only. OTP is displayed, not sent. Fees are illustrative; receipts are not payment confirmations or valid prescriptions.
 
-The deployable static output is `dist/`. This project has no build step or third-party runtime dependencies.
+Bookings, records, notes/pen strokes, site edits and deletion logs persist only in this browser's localStorage (`swasthyam-demo-v2`). They do not sync across devices or update GitHub/deployed source. Fresh browsers start with sample patients. Clear site data to reset the demo. Storage failures show a notice that changes are limited to the tab.
+
+Review cards are marked as samples, not real Google testimonials. Doctor identity/credentials/portrait and sample address need approved details. The sample map points to Koregaon Park, Pune.
+
+## Source
+
+- `dist/index.html`, `styles.css`, `app.js`: public site and original editorial interactions.
+- `dist/demo.js`, `demo-core.mjs`, `dashboard.css`: role workspaces, booking, persistence, content controls, print layouts and calendar/deletion logic.
+- `tests/demo-core.test.mjs`: India-week rollover, slot availability, permissions, removal/restoration and escaping.
+- `download-assets.py`: original asset sources. Stock photos/fonts are served locally; sample map loads Google Maps.
+
+The ignored `aranya-ayurveda/` directory is the separate Sites publishing checkout. GitHub repository root is the source used for Vercel.
