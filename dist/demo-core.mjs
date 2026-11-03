@@ -30,7 +30,7 @@ export function seedState(now = new Date()) {
   const week=currentWeek(now), today=indiaDate(now);
   return {
     version:2, hospital:'Swasthyam', removed:[], notes:{}, prescriptions:[], trash:[], cards:[],
-    navigation:[['home','Home','home'],['about','About Us','approach'],['treatments','Treatments','treatments'],['faqs','FAQs','faqs'],['reviews','Reviews','reviews'],['photos','Photos','photos'],['story','Our story','approach'],['doctor','Our doctor','doctors'],['journal','Journal','journal'],['contact','Contact','contact'],['consultation','Book a consultation','booking']].map(([id,label,target])=>({id,label,target})),
+    navigation:[['home','Home','home'],['about','About Us','approach'],['treatments','Treatments','treatments'],['faqs','FAQs','faqs'],['reviews','Reviews','reviews'],['photos','Photos','photos'],['story','Our story','approach'],['doctor','Our doctor','doctors'],['journal','Journal','journal'],['contact','Contact','contact']].map(([id,label,target])=>({id,label,target})),
     visibility:{approach:true,photos:true},
     address:{title:'Swasthyam Ayurvedic Hospital',text:'Lane 5, Koregaon Park, Pune, Maharashtra 411001',hours:'Monday–Sunday · 9:00 am–5:30 pm (sample)'},
     sections:['home','care-values','treatments','approach','doctors','journey','journal','faqs','contact','photos','reviews','address','site-footer'].map(id=>({id,title:({home:'Welcome banner','care-values':'Care values',treatments:'Treatments',approach:'About Us',doctors:'Our doctor',journey:'Your first visit',journal:'Journal',faqs:'FAQs',contact:'Appointment invitation',photos:'Photos',reviews:'Google reviews preview',address:'Address & map','site-footer':'Footer information'})[id]})),

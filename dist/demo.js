@@ -11,6 +11,9 @@ if(!Array.isArray(state.prescriptions)){
     if(patient&&(note.text?.trim()||note.strokes?.length))state.prescriptions.push(snapshotPrescription(note,patient,{hospital:state.hospital,address:state.address}));
   }
 }
+// Retire the old default booking link in existing browser-local previews too.
+state.navigation=state.navigation.filter(n=>n.id!=='consultation');
+const defaultNavIds=new Set(['home','about','treatments','faqs','reviews','photos','story','doctor','journal','contact']);
 const prescriptionImages=new Map();
 let padDraft=null,selectedCondition=null;
 let role='patient',panel='records',selectedPatient=null,selectedVisit=null,search='',draft=null,otp=null,otpExpires=0,otpAttempts=0,confirmResolve=null,toastTimer;
@@ -37,13 +40,19 @@ document.addEventListener('input',event=>{if(event.target.id==='delete-word')q('
 confirmDialog.addEventListener('click',event=>{if(event.target.id==='confirm-delete' && q('#delete-word').value==='delete')finishConfirm(true);});
 
 function renderNav(){
-  const patientLinks=state.navigation.filter(n=>{const s=n.target;return state.visibility[`nav:${n.id}`]!==false&&!removed('section',s)&&state.visibility[s]!==false&&(!s.startsWith('card-')||state.cards.some(c=>c.id===s));});
+  const patientLinks=state.navigation.filter(n=>{if(n.id==='consultation')return false;const s=n.target;return state.visibility[`nav:${n.id}`]!==false&&!removed('section',s)&&state.visibility[s]!==false&&(!s.startsWith('card-')||state.cards.some(c=>c.id===s));});
   const nav=q('#main-nav'),mobile=matchMedia('(max-width:960px)').matches;
   const visible=role==='patient'?patientLinks:[{label:'Dashboard',target:'records'},{label:'Patients',target:'records'},{label:'Appointments',target:'appointments'},{label:'Letterpad',target:'letterpad'},{label:'Site controls',target:'site'},...(role==='admin'?[{label:'Content studio',target:'content'},{label:'Deletion log',target:'trash'}]:[]),{label:'View website',target:'website'}];
-  const link=n=>role==='patient'?`<a href="#${h(n.target)}" data-nav-target="${h(n.target)}">${h(n.label)}</a>`:`<a href="#workspace" data-workspace-target="${h(n.target)}">${h(n.label)}</a>`;
-  nav.innerHTML=mobile?visible.map(link).join(''):`<div class="nav-primary">${visible.map(link).join('')}</div><details class="nav-overflow"><summary>More <span aria-hidden="true">⌄</span></summary><div class="overflow-menu"></div></details>`;
-  if(!mobile){const main=q('.nav-primary',nav),more=q('.nav-overflow',nav),overflow=q('.overflow-menu',nav);more.hidden=false;
-    while(main.children.length>1 && main.scrollWidth+more.offsetWidth+15>nav.clientWidth){overflow.prepend(main.lastElementChild);}
+  const custom=n=>role==='patient'&&!defaultNavIds.has(n.id);
+  const link=n=>role==='patient'?`<a href="#${h(n.target)}" data-nav-target="${h(n.target)}" ${custom(n)?'data-custom-nav':''}>${h(n.label)}</a>`:`<a href="#workspace" data-workspace-target="${h(n.target)}">${h(n.label)}</a>`;
+  const hasCustom=visible.some(custom);
+  nav.innerHTML=mobile?visible.map(link).join(''):`<div class="nav-primary">${visible.map(link).join('')}</div>${hasCustom?'<details class="nav-overflow"><summary>More <span aria-hidden="true">⌄</span></summary><div class="overflow-menu"></div></details>':''}`;
+  if(!mobile&&hasCustom){
+    const main=q('.nav-primary',nav),more=q('.nav-overflow',nav),overflow=q('.overflow-menu',nav);
+    const gap=parseFloat(getComputedStyle(main).columnGap)||0;
+    const width=()=>[...main.children].reduce((sum,el)=>sum+el.offsetWidth,0)+Math.max(0,main.children.length-1)*gap;
+    const available=width()<=nav.clientWidth?nav.clientWidth:nav.clientWidth-more.offsetWidth-15;
+    while(width()>available){const extras=qa('[data-custom-nav]',main);if(!extras.length)break;overflow.prepend(extras.at(-1));}
     more.hidden=!overflow.children.length;
   }
   const name=state.hospital;
@@ -236,7 +245,7 @@ document.addEventListener('submit',event=>{
     if(Object.values(data).some(v=>typeof v==='string'&&!v.trim()) && !['card-form'].includes(id)){notify('Please complete each field.');return;}
     if(id==='settings-form'){state.hospital=data.hospital.trim();state.address={title:data.title.trim(),text:data.address.trim(),hours:data.hours.trim()};}
     if(id==='card-form'){if(!data.title.trim()||!data.text.trim())return;state.cards.push({id:uid('card'),title:data.title.trim(),text:data.text.trim(),category:data.category.trim()});}
-    if(id==='nav-form')state.navigation.push({id:uid('nav'),label:data.label.trim(),target:data.target});
+    if(id==='nav-form')state.navigation.push({id:uid('nav'),label:data.label.trim(),target:data.target,custom:true});
     if(id==='review-form')state.reviews.push({id:uid('review'),name:`${data.name.trim()} · Sample`,text:data.text.trim()});
     if(id==='edit-card-form'){const card=state.cards.find(c=>c.id===form.dataset.id);if(card){card.title=data.title;card.text=data.text;}q('#detail-dialog').close();}
     save();renderPublic();renderWorkspace();notify('Content updated in this browser.');
