@@ -67,7 +67,8 @@ export function migrateClinicState(state){
   for(const key of ['leaves','notifications','audit'])if(!Array.isArray(state[key]))state[key]=[];
   state.policy||={confirmationFlag:1,keyword:'delete'};
   state.doctor||={name:'Your Ayurvedic doctor',credentials:'Qualifications & registration to be added',achievements:[],photo:'doctor-man'};
-  for(const [id,title] of [['doctor-front','Meet your doctor'],['conditions','Ayurveda & your health']])if(!state.sections.some(s=>s.id===id))state.sections.push({id,title});
+  for(const [id,title] of [['doctor-front','Doctor profile & achievements'],['wellness-gallery','Wellness slideshow'],['conditions','Ayurveda & your health']])if(!state.sections.some(s=>s.id===id))state.sections.push({id,title});
+  const home=state.sections.find(s=>s.id==='home');if(home)home.title='Doctor hero';
   state.visibility['search-hub']=false;
   return state;
 }

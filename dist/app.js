@@ -127,7 +127,7 @@ function showSlide(next) {
   while (window.SwasthyamDemo?.isRemoved('photo', slides[slideIndex].image) && attempts < slides.length) { slideIndex = (slideIndex + 1) % slides.length; attempts++; }
   $('#hero-image').hidden = attempts === slides.length;
   const slide = slides[slideIndex];
-  $('.hero h1').innerHTML = slide.title;
+  $('#wellness-gallery .wellness-title').innerHTML = slide.title;
   $('#hero-image').src = `assets/${slide.image}.jpg`;
   $('#hero-image').alt = slide.alt;
   $('.image-caption').textContent = slide.label;
