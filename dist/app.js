@@ -84,7 +84,9 @@ $$('[data-treatment]').forEach(button => button.addEventListener('click', () => 
 }));
 
 $$('[data-doctor]').forEach(button => button.addEventListener('click', () => {
-  showDetail(`<div class="detail-image"><img src="assets/doctor-man.jpg" alt="Stock portrait placeholder for Swasthyam’s doctor"></div><div class="detail-body"><div class="eyebrow">YOUR CARE AT SWASTHYAM</div><h2 id="detail-title">Your Ayurvedic doctor</h2><span class="demo-label">Stock portrait · Name and professional details to be added</span><p>At Swasthyam, your care begins with a conversation with our doctor. Share your concerns, discuss your daily routine, and take time to ask your questions.</p><h3>A personal approach.</h3><p>One doctor to understand your story and guide your next step, with care shaped around you.</p><button class="button primary" id="detail-book">Book a consultation <svg class="icon"><use href="#i-arrow"/></svg></button></div>`, () => $('#detail-book').addEventListener('click', () => openBooking()));
+  const profile=window.SwasthyamDemo?.doctorProfile?.();
+  const safe=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  showDetail(`<div class="detail-image"><img src="${safe(profile?.image||'assets/doctor-man.jpg')}" alt="Doctor portrait · Demo"></div><div class="detail-body"><div class="eyebrow">YOUR CARE AT SWASTHYAM</div><h2 id="detail-title">${safe(profile?.name||'Your Ayurvedic doctor')}</h2><span class="demo-label">${safe(profile?.credentials||'Professional details to be added')}</span><p>At Swasthyam, your care begins with a conversation with our doctor. Share your concerns, discuss your daily routine, and take time to ask your questions.</p><h3>A personal approach.</h3><p>One doctor to understand your story and guide your next step, with care shaped around you.</p><button class="button primary" id="detail-book">Book a consultation <svg class="icon"><use href="#i-arrow"/></svg></button></div>`, () => $('#detail-book').addEventListener('click', () => openBooking()));
 }));
 
 const articles = {

@@ -68,6 +68,7 @@ export function restoreEntry(state,id) {
   if(kind==='patient') {if(!state.patients.some(p=>p.id===target))state.patients.push(payload.patient);payload.appointments.forEach(a=>{if(!state.appointments.some(x=>x.id===a.id))state.appointments.push(a);});if(payload.note)state.notes[target]=payload.note;state.prescriptions||=[];(payload.prescriptions||[]).forEach(rx=>{if(!state.prescriptions.some(x=>x.id===rx.id))state.prescriptions.push(rx);});}
   else if(kind==='appointment') {const i=state.appointments.findIndex(a=>a.id===target);if(i>=0)state.appointments[i]=payload;else if(state.patients.some(p=>p.id===payload.patientId))state.appointments.push(payload);else throw new Error('Restore the patient first.');}
   else if(kind==='note')state.notes[target]=payload;
+  else if(kind==='leave'){state.leaves||=[];if(state.leaves.some(l=>l.id!==target&&payload.item.start<=l.end&&payload.item.end>=l.start))throw new Error('Remove the overlapping leave first.');if(!state.leaves.some(l=>l.id===target))state.leaves.push(payload.item);}
   else if(['nav','card','review'].includes(kind)){const key=({nav:'navigation',card:'cards',review:'reviews'})[kind];if(!state[key].some(x=>x.id===target))state[key].splice(payload.index,0,payload.item);}
   else state.removed=state.removed.filter(x=>x!==payload.key);
   state.trash=state.trash.filter(x=>x.id!==id);

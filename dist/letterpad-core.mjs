@@ -1,9 +1,9 @@
 import {uid,indiaDate} from './demo-core.mjs';
 export function freshLetterpad(patientId=null){return {patientId,text:'',strokes:[],dirty:false,savedId:null};}
-export function snapshotPrescription(note,patient,{hospital,address,visitId=null},now=new Date()){
+export function snapshotPrescription(note,patient,{hospital,address,doctor=null,visitId=null},now=new Date()){
   if(!patient)throw new Error('Choose a patient before saving.');
   if(!note.text.trim()&&!note.strokes.some(s=>s.tool!=='eraser'))throw new Error('Add text or handwriting before saving.');
-  return {id:uid('RX'),patientId:patient.id,patientName:patient.name,visitId,date:indiaDate(now),savedAt:now.toISOString(),hospital,address:structuredClone(address),text:note.text,strokes:structuredClone(note.strokes)};
+  return {id:uid('RX'),patientId:patient.id,patientName:patient.name,patientPhone:patient.phone,doctor:doctor?{name:doctor.name,credentials:doctor.credentials}:null,visitId,date:indiaDate(now),savedAt:now.toISOString(),hospital,address:structuredClone(address),text:note.text,strokes:structuredClone(note.strokes)};
 }
 export function paintStroke(ctx,stroke){
   if(!stroke.points.length)return;

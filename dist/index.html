@@ -10,11 +10,12 @@
   <link rel="stylesheet" href="assets/fonts.css">
   <link rel="stylesheet" href="styles.css">
   <link rel="stylesheet" href="dashboard.css">
+  <link rel="stylesheet" href="clinic.css">
   <script src="app.js" defer></script>
   <script type="module" src="demo.js"></script>
 </head>
 <body>
-  <div class="demo-toolbar"><div><b>INTERACTIVE DEMO</b><span>No passwords, database, or SMS · Use sample information</span></div><div class="role-switch" role="group" aria-label="Preview as"><span>Preview as</span><button data-role="patient" aria-pressed="true">Patient</button><button data-role="doctor" aria-pressed="false">Doctor</button><button data-role="admin" aria-pressed="false">Admin</button></div></div>
+  <div class="demo-toolbar"><div><b>INTERACTIVE DEMO</b><span>Browser-local demo · Messaging, payments & Google not connected</span></div><div class="role-switch" role="group" aria-label="Preview as"><span>Preview as</span><button data-role="patient" aria-pressed="true">Patient</button><button data-role="doctor" aria-pressed="false">Doctor</button><button data-role="admin" aria-pressed="false">Admin</button></div></div>
   <svg class="icon-library" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
     <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M4 12h15m-6-6 6 6-6 6"/></symbol>
     <symbol id="i-leaf" viewBox="0 0 32 32"><path d="M6 26C2 9 13 5 27 4c1 15-4 23-16 20M6 26 22 10M14 18v-7m0 7h7"/></symbol>
@@ -37,7 +38,7 @@
     </div>
   </header>
   <main id="main">
-    <section class="search-hub container" aria-label="Search"><div class="search-caption" id="search-caption">A little guidance for your next step</div><form id="global-search-form" class="global-search"><span aria-hidden="true">⌕</span><label class="sr-only" for="global-search">Search your symptoms</label><input id="global-search" autocomplete="off" placeholder="Search your symptoms"><button type="submit" aria-label="Search">Search <span aria-hidden="true">↗</span></button></form><div id="search-results" aria-live="polite"></div></section>
+    <section class="search-hub container" aria-label="Patient search" hidden><div class="search-caption" id="search-caption">Find a patient, continue their care</div><form id="global-search-form" class="global-search"><span aria-hidden="true">⌕</span><label class="sr-only" for="global-search">Search patient name or phone number</label><input id="global-search" autocomplete="off" placeholder="Search patient name or phone number"><button type="submit" aria-label="Search">Search <span aria-hidden="true">↗</span></button></form><div id="search-results" aria-live="polite"></div></section>
     <section id="workspace" class="container workspace" hidden aria-label="Staff dashboard"></section>
     <div id="public-page">
     <section class="hero" id="home" aria-label="Welcome to Swasthyam Ayurvedic Hospital">
@@ -58,6 +59,8 @@
         <div class="hero-bottom"><span>ANCIENT WISDOM. EVERYDAY WELLBEING.</span><div class="slide-control" aria-label="Hero slideshow"><span id="slide-count">01 <i>/ 03</i></span><button id="hero-prev" aria-label="Previous slide">←</button><button id="hero-next" aria-label="Next slide">→</button></div></div>
       </div>
     </section>
+    <section class="doctor-front-section" id="doctor-front"><div class="container" id="doctor-front-content"></div></section>
+
     <div class="care-strip" id="care-values"><div class="container"><div><svg class="strip-icon"><use href="#i-leaf"/></svg><span>Rooted in Ayurveda<small>Tradition with thoughtful intent</small></span></div><div><svg class="strip-icon"><use href="#i-hands"/></svg><span>Care for the whole you<small>Body, mind, and everyday life</small></span></div><div><svg class="strip-icon"><use href="#i-sun"/></svg><span>Your own path to wellbeing<small>No two journeys are the same</small></span></div></div></div>
 
     <section class="section treatments container" id="treatments">
@@ -76,6 +79,7 @@
 
     <section class="approach" id="approach"><div class="container approach-inner"><div class="approach-art"><img src="assets/nature.jpg" alt="Sunlight falling through a lush green forest" loading="lazy" width="1200" height="800"><div class="nature-label"><svg><use href="#i-leaf"/></svg><span>Swasthyam <i>/ Our purpose /</i><small>A return to your natural balance.</small></span></div></div><div class="approach-copy"><div class="eyebrow">THE SWASTHYAM PHILOSOPHY</div><h2>There is no one<br>quite like <em>you.</em></h2><p>And we believe your care should reflect that.</p><p>Ayurveda begins with understanding the individual. Your habits, your environment, your story. At Swasthyam, that means taking the time to listen before we begin.</p><p>We bring traditional wisdom into everyday life, with a thoughtful approach that feels personal, practical, and deeply human.</p><div class="approach-values"><span><svg class="icon"><use href="#i-check"/></svg> A person-first approach</span><span><svg class="icon"><use href="#i-check"/></svg> Care with clarity</span><span><svg class="icon"><use href="#i-check"/></svg> A focus on everyday wellbeing</span></div><button class="text-link" data-info="philosophy">Get to know Swasthyam <span>↗</span></button></div></div></section>
 
+    <section class="section container" id="conditions"><div class="section-heading"><div><div class="eyebrow">AYURVEDA & YOUR HEALTH</div><h2>Understand your care,<br><em>one concern at a time.</em></h2></div><p>Explore an Ayurvedic perspective before a personal consultation.</p></div><div class="framework-note"><strong>A traditional framework for individual care.</strong> Ayurveda describes a person’s constitution as <em>Prakriti</em> and uses the concepts of <em>Vata, Pitta and Kapha</em> (doshas) and <em>Agni</em> (digestive function) in assessment. These traditional concepts guide a personal discussion; they do not establish a diagnosis from a symptom alone. <a href="https://ayush.delhi.gov.in/ayush/fundamental-principles" target="_blank" rel="noopener">Explore the Ayurvedic framework</a>.</div><div class="condition-education"><article><span>AHARA · VIHARA</span><h3>Digestive & metabolic concerns</h3><p>In Ayurveda, digestive function is discussed through the traditional concept of Agni. A consultation considers eating patterns, activity and daily routine alongside your medical history. Bring current reports and medicines so the doctor can discuss an individual plan.</p></article><article><span>INDIVIDUAL ASSESSMENT</span><h3>Joint & back discomfort</h3><p>A consultation explores your movement, work and rest habits, and how symptoms affect everyday life. Existing diagnoses and investigations help the doctor assess suitable next steps.</p></article><article><span>DAILY RHYTHMS</span><h3>Skin, sleep & wellbeing</h3><p>In Ayurveda, care considers the whole person, including food, rest and lifestyle. Discuss your concerns and any ongoing treatment before considering therapies or products.</p></article></div><p class="education-note">Traditional perspectives are educational, not diagnoses or promises of cure. Evidence varies by condition; discuss options with a qualified clinician and continue prescribed care. <a href="https://www.nccih.nih.gov/health/ayurvedic-medicine-in-depth" target="_blank" rel="noopener">Read the evidence overview from NCCIH</a>.</p><button class="button secondary" data-book>Discuss your concern</button></section>
     <section class="section container doctors" id="doctors">
       <div class="section-heading"><div><div class="eyebrow">GOOD CARE BEGINS WITH GOOD LISTENING</div><h2>A human touch.<br><em>A thoughtful approach.</em></h2></div><div class="heading-aside"><p>Meet the doctor at the heart of Swasthyam.<br>Here to listen, understand, and guide your next step.</p><span class="demo-label">Stock portrait · Doctor’s details to be added</span></div></div>
       <div class="doctor-grid single-doctor"><article class="doctor-card featured-doctor">
