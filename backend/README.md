@@ -10,7 +10,7 @@
 - Database: swasthyam
 - [Open the Neon project](https://console.neon.tech/app/projects/delicate-salad-72832286)
 
-All five ordered migrations in neon/migrations have been applied. Migration 005_updated_frontend.sql integrates the teammate's latest frontend: editable availability, longer consultations and rescheduling. It preserves earlier appointments and patient records, assigning older appointments a 30-minute duration. The previous Supabase clinic project remains paused and its data was not imported.
+All six ordered migrations in neon/migrations have been applied. Migration 006_immutable_records.sql makes the audit log append-only and saved prescriptions immutable through triggers. Migration 005_updated_frontend.sql integrates the teammate's latest frontend: editable availability, longer consultations and rescheduling. It preserves earlier appointments and patient records, assigning older appointments a 30-minute duration. The previous Supabase clinic project remains paused and its data was not imported.
 
 ## Run locally
 

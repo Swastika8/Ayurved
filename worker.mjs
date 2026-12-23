@@ -21,7 +21,8 @@ export default {
     if (new URL(request.url).pathname.startsWith('/api/clinic/')) {
       try {
         return await getClinic(env)(request);
-      } catch {
+      } catch (error) {
+        console.error('Clinic Worker failed:', error.message);
         return Response.json({ error: 'Clinic backend is temporarily unavailable.' }, {
           status: 503, headers: { 'Cache-Control': 'no-store' }
         });

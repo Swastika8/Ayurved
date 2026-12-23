@@ -8,7 +8,7 @@ const actions = new Set([
   'complete_visit', 'save_prescription', 'add_leave', 'remove_leave', 'leaves',
   'notifications', 'archive_patient', 'deletion_log', 'restore', 'export', 'audit',
   'save_site', 'set_visibility', 'save_review', 'review_drafts', 'add_review',
-  'archive_site', 'add_photo', 'remove_photo', 'slot_add', 'slot_edit', 'slot_remove', 'slot_week'
+  'archive_site', 'add_photo', 'slot_add', 'slot_edit', 'slot_remove', 'slot_week'
 ]);
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const maxBodyBytes = 460000;
