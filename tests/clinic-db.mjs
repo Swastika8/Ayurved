@@ -1,0 +1,145 @@
+// Runs clinic_private.dispatch against a real database; every change is rolled back.
+// CLINIC_TEST_DATABASE_URL must be the owner URL of a disposable Neon branch.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { randomUUID as uuid } from 'node:crypto';
+import pg from 'pg';
+
+const connectionString = process.env.CLINIC_TEST_DATABASE_URL;
+if (!connectionString) throw new Error('Set CLINIC_TEST_DATABASE_URL to a disposable branch.');
+const db = new pg.Client({ connectionString });
+const users = {};
+const day = '2027-06-14', other = '2027-06-15';
+
+const call = async (user, action, data = {}) =>
+  (await db.query('select clinic_private.dispatch($1,$2,$3,$4) r', [users[user]?.id, users[user]?.session, action, data])).rows[0].r;
+async function fails(code, ...args) {
+  await db.query('savepoint attempt');
+  await assert.rejects(call(...args), error => (assert.equal(error.code, code, error.message), true));
+  await db.query('rollback to attempt');
+}
+const visit = (time, extra = {}) => ({
+  request_id: uuid(), date: day, time, name: 'Fictional Patient', phone: '9000000123', email: '', age: 40, gender: 'female',
+  city: 'Pune', symptoms: 'Made-up symptoms', visit_type: 'first', channel: 'sms', consent: true, ...extra
+});
+const slot = async (time, date = day) =>
+  (await db.query('select id from clinic_private.slots where date=$1 and time=$2', [date, time])).rows[0].id;
+const notices = async (id, kind) => (await db.query(
+  `select due_at::text from clinic_private.notifications where visit_id=$1 and kind=$2 and status='preview'`, [id, kind])).rows;
+
+test.before(async () => {
+  await db.connect();
+  await db.query('begin');
+  for (const [name, role] of [['patient'], ['rival'], ['doctor', 'doctor'], ['admin', 'admin']]) {
+    const user = users[name] = { id: uuid(), session: uuid() };
+    await db.query('insert into neon_auth."user"(id,name,email,"emailVerified") values($1,$2,$3,false)', [user.id, name, `${user.id}@example.com`]);
+    await db.query(`insert into neon_auth."session"(id,"expiresAt",token,"updatedAt","userId") values($1,now()+interval '1 hour',$2,now(),$3)`, [user.session, uuid(), user.id]);
+    if (role) await db.query('insert into clinic_private.staff(user_id,role) values($1,$2)', [user.id, role]);
+  }
+});
+test.after(async () => {
+  await db.query('rollback');
+  await db.end();
+});
+test.beforeEach(() => db.query('savepoint each_test'));
+test.afterEach(() => db.query('rollback to each_test'));
+
+test('the same name and phone never merges patients unless a record is chosen', async () => {
+  const first = await call('doctor', 'book', visit('09:00'));
+  const second = await call('doctor', 'book', visit('09:30', { age: 12, city: 'Mumbai' }));
+  assert.notEqual(second.patient_id, first.patient_id);
+  const chosen = await call('doctor', 'book', visit('10:00', { patient_id: first.patient_id, age: 99, city: 'Delhi', email: 'gap@example.com' }));
+  assert.equal(chosen.patient_id, first.patient_id);
+  const { rows: [saved] } = await db.query('select age,city,email from clinic_private.patients where id=$1', [first.patient_id]);
+  assert.deepEqual(saved, { age: 40, city: 'Pune', email: 'gap@example.com' });
+  await fails('42501', 'rival', 'book', visit('10:30', { patient_id: first.patient_id }));
+});
+
+test('a stale reschedule cannot move the next patient in that slot', async () => {
+  const first = await call('patient', 'book', visit('09:00'));
+  const id = await slot('09:00');
+  const move = visit_id => ({ id, date: other, time: '09:00', confirmation: 'delete', visit_id });
+  await call('patient', 'cancel', { id: first.id, confirmation: 'delete' });
+  await fails('23505', 'doctor', 'slot_edit', move(first.id));
+  const next = await call('rival', 'book', visit('09:00'));
+  await fails('23505', 'doctor', 'slot_edit', move(first.id));
+  await fails('23505', 'doctor', 'slot_edit', move(null));
+  assert.equal((await call('doctor', 'slot_edit', move(next.id))).id, next.id);
+});
+
+test('stale visit notes are rejected instead of overwriting newer ones', async () => {
+  const { id, version } = await call('patient', 'book', visit('09:00'));
+  const saved = await call('doctor', 'set_visit_notes', { id, version, notes: 'Newer', medicines: 'A' });
+  await fails('40001', 'admin', 'set_visit_notes', { id, version, notes: 'Older', medicines: '' });
+  await fails('40001', 'admin', 'set_visit_notes', { id, notes: 'No version', medicines: '' });
+  assert.equal((await call('admin', 'set_visit_notes', { id, version: saved.version, notes: 'Next' })).medicines, 'A');
+});
+
+test('a patient account holds at most three upcoming visits; staff are not limited', async () => {
+  const request = visit('09:00');
+  const first = await call('patient', 'book', request);
+  await call('patient', 'book', visit('09:30'));
+  await call('patient', 'book', visit('10:00'));
+  await fails('CL001', 'patient', 'book', visit('10:30'));
+  assert.equal((await call('patient', 'book', request)).id, first.id);
+  await call('patient', 'cancel', { id: first.id, confirmation: 'delete' });
+  await call('patient', 'book', visit('10:30'));
+  for (const time of ['11:00', '11:30', '14:00', '14:30']) await call('doctor', 'book', visit(time));
+});
+
+test('prescriptions save once per request, open individually and stay immutable', async () => {
+  const { patient_id } = await call('patient', 'book', visit('09:00'));
+  const sheet = { request_id: uuid(), patient_id, text: 'Made-up', strokes: [{ tool: 'pen', points: [] }] };
+  const saved = await call('doctor', 'save_prescription', sheet);
+  assert.equal((await call('doctor', 'save_prescription', sheet)).id, saved.id);
+  const listed = (await call('doctor', 'snapshot')).prescriptions.find(row => row.id === saved.id);
+  assert.equal('strokes' in listed, false);
+  assert.deepEqual((await call('doctor', 'prescription', { id: saved.id })).strokes, sheet.strokes);
+  await fails('42501', 'patient', 'prescription', { id: saved.id });
+  await db.query('savepoint attempt');
+  await assert.rejects(db.query('update clinic_private.prescriptions set text=$1 where id=$2', ['x', saved.id]), { code: '42501' });
+  await db.query('rollback to attempt');
+});
+
+test('restoring a rescheduled follow-up revives only its current reminder', async () => {
+  const { id } = await call('patient', 'book', visit('09:00', { visit_type: 'followup' }));
+  await call('doctor', 'slot_edit', { id: await slot('09:00'), date: other, time: '09:00', confirmation: 'delete', visit_id: id });
+  await call('patient', 'cancel', { id, confirmation: 'delete' });
+  const entry = (await call('admin', 'deletion_log')).find(row => row.target_id === id);
+  await call('admin', 'restore', { id: entry.id });
+  assert.deepEqual(await notices(id, 'followup-reminder'), [{ due_at: '2027-06-13' }]);
+});
+
+test('leave notices follow the leave when it is removed and restored', async () => {
+  const { id } = await call('patient', 'book', visit('09:00'));
+  const leave = await call('doctor', 'add_leave', { start: day, end: day, confirmation: 'delete' });
+  assert.equal((await notices(id, 'doctor-leave')).length, 1);
+  await call('doctor', 'remove_leave', { id: leave.id, confirmation: 'delete' });
+  assert.equal((await notices(id, 'doctor-leave')).length, 0);
+  const entry = (await call('admin', 'deletion_log')).find(row => row.target_id === leave.id);
+  await call('admin', 'restore', { id: entry.id });
+  assert.equal((await notices(id, 'doctor-leave')).length, 1);
+});
+
+test('archived patients leave the export, and opening the records is logged once an hour', async () => {
+  const booked = await call('patient', 'book', visit('09:00'));
+  await call('patient', 'cancel', { id: booked.id, confirmation: 'delete' });
+  const rows = () => call('admin', 'export', { dataset: 'appointments', clinical: true, purpose: 'Test', consent: true });
+  assert.ok((await rows()).some(row => row.id === booked.id));
+  await call('admin', 'archive_patient', { id: booked.patient_id, confirmation: 'delete' });
+  assert.ok(!(await rows()).some(row => row.id === booked.id));
+  await call('doctor', 'snapshot');
+  await call('doctor', 'snapshot');
+  const { rows: views } = await db.query(`select 1 from clinic_private.audit_log where actor_id=$1 and action='patient-records-viewed'`, [users.doctor.id]);
+  assert.equal(views.length, 1);
+});
+
+test('patients cannot run staff actions and strangers see no records', async () => {
+  for (const action of ['search_patients', 'patient_record', 'set_visit_notes', 'save_prescription', 'slot_edit', 'export', 'audit', 'restore', 'save_site']) {
+    await fails('42501', 'patient', action);
+  }
+  await call('patient', 'book', visit('09:00'));
+  assert.deepEqual((await call('rival', 'snapshot')).patients, []);
+  assert.deepEqual((await call(null, 'snapshot')).appointments, []);
+  await fails('28000', null, 'my_patients');
+});

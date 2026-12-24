@@ -128,18 +128,16 @@ export async function request(path,data={}) {
   await ensureConnected();
   if(path==='state') return readState(data.scheduleDate);
   if(path==='session') return {user:await identity()};
+  if(path==='prescription') return clinic.rpc('prescription',data,lastSnapshot?.user?.id);
   if(path==='slots') return {slots:await clinic.rpc('slot_list',{...weekRange(data.date)},null)};
   if(path==='auth/google'){await clinic.startGoogle(data.next);return;}
   if(path==='auth/login'||path==='auth/register'){
     const auth=path==='auth/login'?await clinic.login(data.email,data.password):await clinic.register(data.name,data.email,data.password);
-    const payload=await readState(data.scheduleDate,auth.user_id);
-    if(!payload.user)throw new clinic.ClinicApiError(401,'Please sign in to continue.');
-    return {user:payload.user};
+    return {user:{id:auth.user_id,role:auth.role}};
   }
   if(path==='auth/logout'){
     clinic.setExpectedUser(lastSnapshot?.user?.id||null);
-    try{await clinic.logout();}finally{clinic.setExpectedUser(null);}
-    lastSnapshot=undefined;
+    try{await clinic.logout();}finally{clinic.setExpectedUser(null);lastSnapshot=undefined;}
     return {user:null};
   }
   if(path==='action'){

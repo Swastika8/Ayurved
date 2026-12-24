@@ -15,8 +15,9 @@ export function setExpectedUser(userId){expectedUser=userId||null;}
 
 async function loadConfig() {
   const response = await fetch('/api/clinic/status', { cache: 'no-store', credentials: 'same-origin', signal: AbortSignal.timeout(5000) });
-  if (response.status === 404 || !response.headers.get('content-type')?.includes('application/json')) return false;
+  if (response.status === 404) return false;
   if (!response.ok) throw new ClinicApiError(503, 'The clinic connection is unavailable.');
+  if (!response.headers.get('content-type')?.includes('application/json')) return false;
   const config = await response.json();
   if (config.configured === false) return false;
   if (config.provider !== 'neon' || typeof config.authUrl !== 'string') throw new ClinicApiError(503, 'Clinic authentication is unavailable.');
@@ -165,7 +166,7 @@ export const prescription = row => ({
 export function bookingPayload(draft, requestId) {
   return {
     request_id: requestId, date: draft.date, time: draft.time, mode: 'clinic',
-    patient_id: draft.patientId || null, name: draft.name, phone: draft.phone,
+    patient_id: draft.patientId && draft.patientId !== 'new' ? draft.patientId : null, name: draft.name, phone: draft.phone,
     email: draft.email, age: draft.age === '' ? null : draft.age, gender: draft.gender,
     city: draft.city, symptoms: draft.symptoms, duration: draft.duration,
     history: draft.history, allergies: draft.allergies, visit_type: draft.visitType,

@@ -18,7 +18,12 @@ function getClinic(env) {
 
 export default {
   async fetch(request, env) {
-    if (new URL(request.url).pathname.startsWith('/api/clinic/')) {
+    const url = new URL(request.url);
+    if (url.protocol === 'http:' && env.CLINIC_ORIGIN?.startsWith('https:')) {
+      url.protocol = 'https:';
+      return Response.redirect(url, 308);
+    }
+    if (url.pathname.startsWith('/api/clinic/')) {
       try {
         return await getClinic(env)(request);
       } catch (error) {

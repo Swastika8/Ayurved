@@ -93,7 +93,7 @@ export function queueNotification(state,visit,kind='appointment-confirmation',no
 }
 export function csvExport(rows){
   const keys=[...new Set(rows.flatMap(row=>Object.keys(row)))];
-  const cell=value=>'"'+String(value??'').replace(/^[=+@\-\t\r]/,"'\u0024&").replaceAll('"','""')+'"';
+  const cell=value=>'"'+String(value!==null&&typeof value==='object'?JSON.stringify(value):value??'').replace(/^[=+@\-\t\r]/,"'\u0024&").replaceAll('"','""')+'"';
   return '\ufeff'+[keys.map(cell).join(','),...rows.map(row=>keys.map(k=>cell(row[k])).join(','))].join('\r\n');
 }
 export function exportRows(state,dataset,clinical=false){

@@ -36,7 +36,7 @@ async function perform(action,data={},onDone){
   if(busy)return;
   busy=true;
   try{const result=await mutate(action,data);if(onDone)onDone(result);return result;}
-  catch(error){notify(error.message);if(error.status===401){await signOut(false);openAuth();}else if(error.status===409){await reloadState().catch(()=>{});}}
+  catch(error){notify(action==='visit-save'&&error.status===409?'Someone else changed this visit. Copy your text, then reopen the visit before saving.':error.message);if(error.status===401){await signOut(false);openAuth();}else if(error.status===409){await reloadState().catch(()=>{});}}
   finally{busy=false;}
 }
 
@@ -159,9 +159,23 @@ function clearSlotSelection(){
   draft.time='';draft.slotId='';draft.durationMinutes=SLOT_MINUTES;
 }
 function bookingHead(){return `<button class="dialog-close" data-action="cancel-booking" aria-label="Close booking">×</button><div class="eyebrow">${draft.staff?'DOCTOR’S APPOINTMENT DESK':'YOUR FIRST STEP TO FEELING WELL'}</div><h2 id="flow-title">${draft.staff?'Register an appointment.':'Your care. Your time.'}</h2><div class="booking-steps">${['Time & contact','Patient details','Confirm booking'].map((l,i)=>`<span class="${draft.step===i+1?'current':''}"><i>${i+1}</i>${l}</span>`).join('')}</div>`;}
+const bookingRecords=()=>state.patients.filter(p=>p.phone===normalizePhone(draft.phone));
+const chosenRecord=()=>bookingRecords().find(p=>p.id===draft.patientId);
+function recordChoice(){
+  const records=bookingRecords();
+  if(!records.length)return '';
+  return `<label>Who is this visit for?<select name="patientId" required><option value="">Choose a patient</option>${records.map(p=>`<option value="${h(p.id)}" ${draft.patientId===p.id?'selected':''}>${h(p.name)}${p.age==null?'':` · ${h(p.age)} years`}</option>`).join('')}<option value="new" ${draft.patientId==='new'?'selected':''}>Someone new</option></select></label><small class="field-help">This number already has a patient record. Choosing the right person keeps their history together.</small>`;
+}
+booking.addEventListener('change',event=>{
+  if(event.target.name!=='patientId')return;
+  rememberBooking();
+  const p=chosenRecord();
+  Object.assign(draft,{name:p?.name||'',age:p?.age??'',gender:p?.gender||'',city:p?.city||'',email:p?.email||(user?.role==='patient'?user.email:'')});
+  renderBooking();
+});
 function rememberBooking(){
   const form=q('form',booking);if(!form)return;
-  for(const key of ['phone','mode','channel','name','email','age','gender','city','concern','symptoms','duration','history','allergies','visitType'])if(form.elements[key])draft[key]=form.elements[key].value.trim();
+  for(const key of ['phone','mode','channel','name','email','age','gender','city','concern','symptoms','duration','history','allergies','visitType','patientId'])if(form.elements[key])draft[key]=form.elements[key].value.trim();
   if(form.elements.consent)draft.consent=form.elements.consent.checked;
 }
 let renderedStep=null;
@@ -173,10 +187,11 @@ function renderBooking(){
   let selStart=null,selEnd=null;
   if(active?.tagName==='INPUT'||active?.tagName==='TEXTAREA')try{selStart=active.selectionStart;selEnd=active.selectionEnd;}catch{}
   let html=bookingHead();const week=weekFor(indiaDate(),bookingWeek);
+  const known=draft.step===2?chosenRecord():null,locked=key=>known&&known[key]!==''&&known[key]!=null;
   if(draft.step===1){
     html+=`<form id="slot-form"><fieldset class="mode-choice"><legend class="sr-only">Consultation type</legend><label><input type="radio" name="mode" value="clinic" ${draft.mode==='clinic'?'checked':''}> In-clinic <small>₹500 · Pay at clinic</small></label><label><input type="radio" name="mode" value="video" disabled> Video consultation <small>Coming soon</small></label></fieldset><div class="week-controls"><button type="button" data-action="book-prev" ${bookingWeek===0?'disabled':''}>Previous week</button><button type="button" data-action="book-next" ${bookingWeek>=52?'disabled':''}>Next week</button></div><div class="calendar-top"><strong>Choose your day</strong><span>${dateLabel(week[0].key)} — ${dateLabel(week[6].key)} · IST</span></div><div class="week-grid">${week.map(d=>`<button type="button" class="day-box ${draft.date===d.key?'selected':''}" data-action="choose-day" data-id="${d.key}" ${d.past?'disabled':''} aria-pressed="${draft.date===d.key}"><span>${d.day}</span><strong>${d.number}</strong>${onLeave(d.key,state.leaves)?'<small>Leave</small>':''}</button>`).join('')}</div><div class="slot-label">Choose a start time <small>30-minute slots · India Standard Time</small></div><div class="time-grid" id="live-times">${slotButtons()}</div><div id="duration-options">${durationOptions()}</div><p class="availability-note" id="availability-note">${sampleSlotsActive?'Sample availability':''}</p><p id="slot-error" class="form-error" role="alert"></p><label for="mobile">Mobile number</label><div class="mobile-input"><span>+91</span><input id="mobile" name="phone" type="tel" inputmode="numeric" pattern="[6-9][0-9]{9}" maxlength="16" autocomplete="tel-national" placeholder="9000000000" value="${h(draft.phone)}" required data-phone></div><small id="mobile-help" class="field-help">10 digits, starting with 6–9. Country code and spaces are handled automatically.</small><label>Preferred contact method<select name="channel">${CHANNELS.map(c=>`<option value="${c}" ${draft.channel===c?'selected':''}>${c==='sms'?'SMS':c==='whatsapp'?'WhatsApp':'Email'} </option>`).join('')}</select></label><button class="button primary full-width" type="submit">Continue to patient details</button></form>`;
   }else if(draft.step===2){
-    html+=`<div class="selected-slot">${icon('calendar')} ${dateLabel(draft.date)} · ${bookingTime()} · ${draft.mode==='video'?'Video · ₹700':'In-clinic · ₹500'}<span>+91 ${h(draft.phone)}</span></div><form id="patient-form" class="patient-details-form"><div class="form-grid"><label>Patient name<input name="name" autocomplete="name" placeholder="Full name" minlength="2" maxlength="80" data-name value="${h(draft.name)}" required></label><label>Age (years, optional)<input name="age" type="text" inputmode="numeric" pattern="[0-9]{1,3}" maxlength="3" data-digits value="${h(draft.age)}"></label><label>Gender (optional)<select name="gender"><option value="">Select an option</option>${[['female','Female'],['male','Male'],['other','Other'],['undisclosed','Prefer not to say']].map(([v,l])=>`<option value="${v}" ${draft.gender===v?'selected':''}>${l}</option>`).join('')}</select></label><label>Visit type<select name="visitType"><option value="first">First visit</option><option value="followup" ${draft.visitType==='followup'?'selected':''}>Follow-up</option></select></label><label>Email ${draft.mode==='video'||draft.channel==='email'?'(required)':'(optional)'}<input name="email" type="email" maxlength="160" autocomplete="email" value="${h(draft.email)}" ${draft.mode==='video'||draft.channel==='email'?'required':''} placeholder="patient@example.com"></label><label>City (optional)<input name="city" maxlength="80" value="${h(draft.city)}" placeholder="City / town"></label></div><label>Concern / existing diagnosis<select name="concern">${CONCERNS.map(c=>`<option ${draft.concern===c?'selected':''}>${h(c)}</option>`).join('')}</select></label><small class="field-help">Select the concern you wish to discuss.</small><label>Symptoms / reason for visit<textarea name="symptoms" rows="3" minlength="3" maxlength="1500" placeholder="What is troubling you? Include any existing diagnosis." required>${h(draft.symptoms)}</textarea></label><label>How long have you had this concern? (optional)<input name="duration" maxlength="120" value="${h(draft.duration)}" placeholder="e.g. Two weeks"></label><div class="form-grid"><label>Current medicines & medical history (optional)<textarea name="history" maxlength="2000" rows="2" placeholder="Existing treatment or relevant conditions">${h(draft.history)}</textarea></label><label>Allergies (optional)<textarea name="allergies" maxlength="1000" rows="2" placeholder="Known medicine / food allergies">${h(draft.allergies)}</textarea></label></div><label class="check-row"><input type="checkbox" name="consent" required ${draft.consent?'checked':''}><span>${draft.staff?'Patient has agreed':'I agree'} to this appointment and to being contacted via ${h(draft.channel)}.</span></label><p id="details-error" class="form-error" role="alert"></p><div class="dialog-actions">${btn('booking-back','Back','type="button"')}<button class="button primary" type="submit">${'Review appointment'}</button></div></form>`;
+    html+=`<div class="selected-slot">${icon('calendar')} ${dateLabel(draft.date)} · ${bookingTime()} · ${draft.mode==='video'?'Video · ₹700':'In-clinic · ₹500'}<span>+91 ${h(draft.phone)}</span></div><form id="patient-form" class="patient-details-form">${recordChoice()}<div class="form-grid"><label>Patient name<input name="name" ${known?'readonly':''} autocomplete="name" placeholder="Full name" minlength="2" maxlength="80" data-name value="${h(draft.name)}" required></label><label>Age (years, optional)<input name="age" ${locked('age')?'readonly':''} type="text" inputmode="numeric" pattern="[0-9]{1,3}" maxlength="3" data-digits value="${h(draft.age)}"></label><label>Gender (optional)<select name="gender" ${locked('gender')?'disabled':''}><option value="">Select an option</option>${[['female','Female'],['male','Male'],['other','Other'],['undisclosed','Prefer not to say']].map(([v,l])=>`<option value="${v}" ${draft.gender===v?'selected':''}>${l}</option>`).join('')}</select></label><label>Visit type<select name="visitType"><option value="first">First visit</option><option value="followup" ${draft.visitType==='followup'?'selected':''}>Follow-up</option></select></label><label>Email ${draft.mode==='video'||draft.channel==='email'?'(required)':'(optional)'}<input name="email" ${locked('email')?'readonly':''} type="email" maxlength="160" autocomplete="email" value="${h(draft.email)}" ${draft.mode==='video'||draft.channel==='email'?'required':''} placeholder="patient@example.com"></label><label>City (optional)<input name="city" ${locked('city')?'readonly':''} maxlength="80" value="${h(draft.city)}" placeholder="City / town"></label></div><label>Concern / existing diagnosis<select name="concern">${CONCERNS.map(c=>`<option ${draft.concern===c?'selected':''}>${h(c)}</option>`).join('')}</select></label><small class="field-help">Select the concern you wish to discuss.</small><label>Symptoms / reason for visit<textarea name="symptoms" rows="3" minlength="3" maxlength="1500" placeholder="What is troubling you? Include any existing diagnosis." required>${h(draft.symptoms)}</textarea></label><label>How long have you had this concern? (optional)<input name="duration" maxlength="120" value="${h(draft.duration)}" placeholder="e.g. Two weeks"></label><div class="form-grid"><label>Current medicines & medical history (optional)<textarea name="history" maxlength="2000" rows="2" placeholder="Existing treatment or relevant conditions">${h(draft.history)}</textarea></label><label>Allergies (optional)<textarea name="allergies" maxlength="1000" rows="2" placeholder="Known medicine / food allergies">${h(draft.allergies)}</textarea></label></div><label class="check-row"><input type="checkbox" name="consent" required ${draft.consent?'checked':''}><span>${draft.staff?'Patient has agreed':'I agree'} to this appointment and to being contacted via ${h(draft.channel)}.</span></label><p id="details-error" class="form-error" role="alert"></p><div class="dialog-actions">${btn('booking-back','Back','type="button"')}<button class="button primary" type="submit">${'Review appointment'}</button></div></form>`;
   }else{
     html+=`<div class="booking-summary"><h3>${h(draft.name)}</h3><p>+91 ${h(draft.phone)} · ${dateLabel(draft.date)} · ${bookingTime()} IST</p><p>${draft.mode==='video'?'Video consultation · ₹700 · Payment due':'In-clinic consultation · ₹500 · Pay at clinic'}</p><p>${h(draft.concern)}</p><p>Please review your appointment details before confirming.</p></div><div class="dialog-actions">${btn('booking-back','Edit details')}${btn('confirm-booking','Confirm appointment','','button primary')}</div>`;
   }
@@ -230,6 +245,7 @@ document.addEventListener('submit',event=>{
     if(!validPhone(draft.phone)||!selectedSlots().length){q('#slot-error').textContent='Choose an available start time, duration and valid mobile number.';return;}
     if(sampleSlotsActive){q('#slot-error').textContent='Sample slots are for viewing only.';return;}
     if(!user){authResume=true;openAuth();return;}
+    if(!chosenRecord())draft.patientId='';
     draft.step=2;renderBooking();
   }
   if(form.id==='patient-form'){event.preventDefault();rememberBooking();const error=validateDetails(draft);if(error){q('#details-error').textContent=error;return;}draft.step=3;renderBooking();}
@@ -256,7 +272,7 @@ function renderRecords(){
   q('#workspace-content').innerHTML=`<div class="patient-heading"><div>${btn('all-patients','← All patients','','small-link')}<h3>${h(p.name)}</h3><p>+91 ${h(p.phone)}</p></div><div class="dialog-actions">${btn('patient-note','New letterpad',`data-id="${h(p.id)}"`)}${btn('patient-prescriptions',`Prescriptions (${state.prescriptions.filter(rx=>rx.patientId===p.id).length})`,`data-id="${h(p.id)}"`)}${role==='admin'?btn('remove-patient','Remove patient',`data-id="${h(p.id)}"`,'button danger-outline'):''}</div></div><div class="tickets-layout"><aside class="ticket-stack">${visits.map((v,i)=>`<button class="visit-ticket ${v.id===visit?.id?'selected':''}" data-action="visit" data-id="${h(v.id)}"><span class="ticket-top"><b>SWASTHYAM</b>${formatStatus(v.status)}</span><small>VISIT ${String(visits.length-i).padStart(2,'0')} · ${h(v.id.slice(0,13))}</small><strong>${dateLabel(v.date)}</strong><span>${visitTime(v)} · IST</span><div class="ticket-tear"></div><span class="ticket-bottom">+91 ${h(p.phone)} <i>↗</i></span></button>`).join('')||'<p class="empty-state">No visits yet.</p>'}</aside><div class="visit-detail">${visit?visitHTML(p,visit):'<p>No visit selected.</p>'}</div></div>`;
 }
 function intakeHTML(patient,v){return `<div class="intake-summary"><div><small>CONTACT</small><strong>+91 ${h(patient.phone)}</strong><span>${h(patient.email||'Email not recorded')}</span></div><div><small>ABOUT PATIENT</small><strong>${patient.age!=null?h(patient.age)+' years':'Age not recorded'} · ${h(patient.gender||'Gender not recorded')}</strong><span>${h(patient.city||'City not recorded')}</span></div><div><small>CONSULTATION</small><strong>${v.mode==='video'?'Video consultation':'In-clinic consultation'}</strong><span>${h(v.concern||'General consultation')} · ${v.visitType==='followup'?'Follow-up':'First visit'}</span></div><div><small>DURATION</small><strong>${h(v.duration||'Not recorded')}</strong></div><div><small>HISTORY & CURRENT MEDICINES</small><p>${h(v.history||'Not recorded')}</p></div><div><small>ALLERGIES</small><p>${h(v.allergies||'Not recorded')}</p></div></div>`;}
-function visitHTML(patient,v){return `<div class="panel-heading"><div><div class="eyebrow">PATIENT VISIT RECORD</div><h3>${dateLabel(v.date)}</h3></div>${formatStatus(v.status)}</div>${intakeHTML(patient,v)}<div class="record-label">Symptoms</div><p class="record-value">${h(v.symptoms)}</p><form id="prescription-form" data-id="${h(v.id)}"><label>Medicines prescribed<textarea name="medicines" rows="4" maxlength="4000">${h(v.medicines)}</textarea></label><label>Consultation notes<textarea name="notes" rows="3" maxlength="4000">${h(v.notes)}</textarea></label><small class="field-help">Record medicines and notes for this consultation.</small><div class="dialog-actions"><button type="submit" class="button primary">Save record ${icon('check')}</button>${btn('print-visit','Print record',`type="button" data-id="${h(v.id)}"`)}${btn('receipt','Receipt',`type="button" data-id="${h(v.id)}"`)}${v.status==='confirmed'?btn('complete-visit','Complete visit',`type="button" data-id="${h(v.id)}"`):''}</div></form>${v.status==='confirmed'?btn('cancel-visit','Cancel this appointment',`data-id="${h(v.id)}"`,'small-link danger-text'):''}`;}
+function visitHTML(patient,v){return `<div class="panel-heading"><div><div class="eyebrow">PATIENT VISIT RECORD</div><h3>${dateLabel(v.date)}</h3></div>${formatStatus(v.status)}</div>${intakeHTML(patient,v)}<div class="record-label">Symptoms</div><p class="record-value">${h(v.symptoms)}</p><form id="prescription-form" data-id="${h(v.id)}" data-version="${h(v.version)}"><label>Medicines prescribed<textarea name="medicines" rows="4" maxlength="4000">${h(v.medicines)}</textarea></label><label>Consultation notes<textarea name="notes" rows="3" maxlength="4000">${h(v.notes)}</textarea></label><small class="field-help">Record medicines and notes for this consultation.</small><div class="dialog-actions"><button type="submit" class="button primary">Save record ${icon('check')}</button>${btn('print-visit','Print record',`type="button" data-id="${h(v.id)}"`)}${btn('receipt','Receipt',`type="button" data-id="${h(v.id)}"`)}${v.status==='confirmed'?btn('complete-visit','Complete visit',`type="button" data-id="${h(v.id)}"`):''}</div></form>${v.status==='confirmed'?btn('cancel-visit','Cancel this appointment',`data-id="${h(v.id)}"`,'small-link danger-text'):''}`;}
 function renderLetterpad(){
   const id=selectedPatient||'general',p=state.patients.find(p=>p.id===id);padDraft=freshLetterpad(selectedPatient);const note=padDraft;
   q('#workspace-content').innerHTML=`<div class="panel-heading"><div><div class="eyebrow">YOUR DIGITAL HOSPITAL LETTERPAD</div><h3>One sheet. Every thought.</h3><p>A fresh sheet each time. Choose a patient and Save to keep a prescription.</p></div><div>${btn('save-note','Save prescription','','button primary')}${btn('print-note','Print letterpad')}${btn('clear-note','Clear letterpad','','button danger-outline')}</div></div><div class="save-patient-row"><label for="save-patient">Save to patient</label><select id="save-patient"><option value="">Choose a patient</option>${state.patients.map(patient=>`<option value="${h(patient.id)}" ${patient.id===selectedPatient?'selected':''}>${h(patient.name)} · ${h(patient.phone)}</option>`).join('')}</select><span>Unsaved work is discarded when you leave this sheet.</span></div><div class="letterpad"><div class="hospital-letterhead"><div class="brand">${icon('lotus')}<span>${h(state.hospital.toUpperCase())}<small>AYURVEDIC HOSPITAL</small></span></div><div class="hospital-letterhead-details"><strong>CONSULTATION LETTERPAD</strong><span>${h(state.doctor.name)} · ${h(state.doctor.credentials)}</span><span>${h(state.address.text)}</span></div></div><div class="patient-letterline"><span>Patient: <b>${p?h(p.name):'________________________'}</b></span><span>Date: <b>${dateLabel(indiaDate())}</b></span></div><div class="patient-letterline small"><span>Phone: ${p?h(p.phone):'General notes'}</span><span>DOCTOR SIGNATURE REQUIRED</span></div><div class="drawing-toolbar"><div class="writing-mode" role="group" aria-label="Letterpad writing tool">${btn('note-mode','T  Type','data-id="text" aria-pressed="true"','tool-button')}${btn('note-mode','✎  Pen / Stylus','data-id="pen" aria-pressed="false"','tool-button')}${btn('note-mode','⌫  Eraser','data-id="eraser" aria-pressed="false"','tool-button')}${btn('note-mode','▱  Ruler','data-id="ruler" aria-pressed="false"','tool-button')}</div><label>Ink <input id="pen-colour" type="color" value="#244c3a"></label><label>Width <select id="pen-width"><option value="2">Fine</option><option value="4" selected>Medium</option><option value="7">Bold</option></select></label></div><div class="letterpad-writing" data-mode="text"><label for="letterpad-text" class="sr-only">Letterpad text</label><textarea id="letterpad-text" maxlength="8000" placeholder="Start typing here. Select Pen / Stylus to write anywhere on this same sheet…">${h(note.text)}</textarea><canvas id="letterpad-canvas" width="1200" height="900" aria-label="Handwriting on the same letterpad. Choose Pen / Stylus to draw; choose Type for keyboard entry."></canvas></div><div class="letterpad-signature"><span>Care, with a personal touch.</span><span>Doctor’s signature __________________</span></div><div class="note-saved" id="note-saved" role="status">New sheet · Not saved. Click Save prescription to keep it.</div></div>`;
@@ -265,7 +281,7 @@ function renderLetterpad(){
 function setupCanvas(id,note){
   const canvas=q('#letterpad-canvas'),ctx=canvas.getContext('2d');let drawing=null,lastPoint=null,frame=0;
   const base=document.createElement('canvas');base.width=canvas.width;base.height=canvas.height;
-  const dirty=()=>{note.dirty=true;q('#note-saved').textContent='Unsaved changes · Click Save prescription to keep this sheet.';};
+  const dirty=()=>{note.dirty=true;note.requestId=null;q('#note-saved').textContent='Unsaved changes · Click Save prescription to keep this sheet.';};
   const point=e=>{const r=canvas.getBoundingClientRect();return {x:(e.clientX-r.left)*canvas.width/r.width,y:(e.clientY-r.top)*canvas.height/r.height};};
   canvas.addEventListener('pointerdown',e=>{
     if(!can(role,'notes'))return;e.preventDefault();canvas.setPointerCapture(e.pointerId);
@@ -287,15 +303,21 @@ function setupCanvas(id,note){
 }
 async function saveLetterpad(){
   if(!can(role,'prescriptions')||!padDraft)return;
+  if(busy)return;
   if(!padDraft.dirty&&padDraft.savedId){notify('This version is already saved.');return;}
+  busy=true;
   try{
     const patientId=q('#save-patient').value;
     const sheet=padDraft;
-    const id=await mutate('prescription-save',{patientId,text:sheet.text,strokes:sheet.strokes,visitId:selectedVisit});
+    // An unchanged sheet keeps its ID, so a retry cannot save it twice.
+    const requestId=sheet.requestId||=crypto.randomUUID();
+    const id=await mutate('prescription-save',{patientId,text:sheet.text,strokes:sheet.strokes,visitId:selectedVisit,requestId});
+    if(sheet.requestId!==requestId){notify('Prescription saved. Your newer changes are not saved yet.');return;}
     sheet.savedId=id;sheet.dirty=false;
     if(q('#note-saved'))q('#note-saved').textContent='Prescription saved to patient record.';
     notify('Prescription saved.');
   }catch(error){notify(error.message);}
+  finally{busy=false;}
 }
 function renderPrescriptions(patientId){
   const patient=state.patients.find(p=>p.id===patientId),sheets=state.prescriptions.filter(rx=>rx.patientId===patientId);
@@ -306,8 +328,13 @@ function prescriptionHTML(rx,image){
   return `<article class="print-letter"><div class="hospital-letterhead"><div class="brand">${icon('lotus')}<span>${h(rx.hospital.toUpperCase())}<small>AYURVEDIC HOSPITAL</small></span></div><div class="hospital-letterhead-details"><strong>CONSULTATION LETTERPAD</strong><span>${h(rx.doctor?.name||'Doctor details not recorded')} · ${h(rx.doctor?.credentials||'')}</span><span>${h(rx.address.text)}</span><span>${dateLabel(rx.date)}</span></div></div><div class="patient-letterline"><span>Patient: <b>${h(rx.patientName)}</b></span><span>${h(rx.patientPhone||'Phone not recorded')}</span></div><div class="print-writing"><img class="print-drawing" src="${image}" alt="Handwritten prescription"><p class="preserve-lines">${h(rx.text)}</p></div><div class="letterpad-signature"><span>Care, with a personal touch.</span><span>Doctor’s signature __________________</span></div><p class="receipt-disclaimer">SWASTHYAM · DOCTOR SIGNATURE REQUIRED</p></article>`;
 }
 function prescriptionImage(rx){if(prescriptionImages.has(rx.id))return prescriptionImages.get(rx.id);const canvas=document.createElement('canvas');canvas.width=1200;canvas.height=900;paintNote(canvas,rx.strokes);const image=canvas.toDataURL();prescriptionImages.set(rx.id,image);return image;}
-function showPrescription(id){
+async function showPrescription(id){
   const rx=state.prescriptions.find(rx=>rx.id===id);if(!rx)return;
+  if(!prescriptionImages.has(id)){
+    const generation=sessionGeneration;
+    try{rx.strokes=(await request('prescription',{id})).strokes;}catch(error){notify(error.message);return;}
+    if(generation!==sessionGeneration||!q('#detail-dialog').open)return;
+  }
   q('#detail-content').innerHTML=`<div class="detail-body"><div class="panel-heading"><h2 id="detail-title">Saved prescription</h2><div>${btn('patient-prescriptions','← All saved',`data-id="${h(rx.patientId)}"`)}${btn('print-prescription','Print',`data-id="${h(id)}"`)}</div></div><div class="saved-sheet">${prescriptionHTML(rx,prescriptionImage(rx))}</div></div>`;
   q('#detail-dialog').scrollTop=0;
 }
@@ -338,7 +365,7 @@ document.addEventListener('change',event=>{
 });
 document.addEventListener('submit',event=>{
   const form=event.target,id=form.id;
-  if(id==='prescription-form'){event.preventDefault();perform('visit-save',{id:form.dataset.id,medicines:form.elements.medicines.value,notes:form.elements.notes.value},()=>notify('Visit record saved.'));return;}
+  if(id==='prescription-form'){event.preventDefault();perform('visit-save',{id:form.dataset.id,version:Number(form.dataset.version),medicines:form.elements.medicines.value,notes:form.elements.notes.value},visit=>{form.dataset.version=visit.version;notify('Visit record saved.');});return;}
   const actions={'settings-form':'settings','card-form':'card-add','nav-form':'nav-add','review-form':'review-add','edit-card-form':'card-edit'};
   if(!actions[id])return;
   event.preventDefault();
@@ -581,13 +608,16 @@ function renderPatientAccount(){
   window.scrollTo(0,0);
 }
 async function signOut(server=true){
-  if(server){try{await request('auth/logout',{});}catch(error){notify(error.message);return;}}
-  sessionGeneration++;revision=-1n;user=null;clearPrivateView();
+  let failed=false;
+  if(server)try{await request('auth/logout',{});}catch{failed=true;}
+  // Hide records even if the server cannot be reached; the account bar then still offers Sign out.
+  sessionGeneration++;revision=-1n;if(!failed)user=null;clearPrivateView();
   for(const dialog of qa('dialog[open]'))dialog.close();
   draft=null;authResume=false;authAppointments=false;
   Object.assign(state,{patients:[],appointments:[],prescriptions:[],notifications:[],audit:[],trash:[],notes:{},leaves:[],slots:[]});
   q('#workspace').innerHTML='';q('#detail-content').innerHTML='';receipt.innerHTML='';q('#print-root').innerHTML='';
   setRole('patient');renderPublic();
+  if(failed){notify('Sign-out did not finish, so this browser is still signed in. Check the connection and sign out again.');await checkSession();return;}
   await reloadState().catch(error=>notify(error.message));
   sessionChannel?.postMessage('changed');
 }
@@ -617,7 +647,7 @@ document.addEventListener('submit',async event=>{
     const data=Object.fromEntries(new FormData(form)),id=form.dataset.id;
     const slot=state.slots.find(s=>s.id===id);
     if(slot?.status==='booked'&&!await askDelete('Reschedule booked appointment?','Type delete to confirm the new appointment date and time.'))return;
-    await perform(id?'slot-edit':'slot-add',{...data,id,confirmation:'delete'},()=>{scheduleDate=data.date;editingSlot=null;renderSchedule();notify('Availability updated.');});refreshSlots();
+    await perform(id?'slot-edit':'slot-add',{...data,id,visit_id:form.dataset.visit||null,confirmation:'delete'},()=>{scheduleDate=data.date;editingSlot=null;renderSchedule();notify('Availability updated.');});refreshSlots();
   }
 });
 document.addEventListener('click',async event=>{
@@ -653,7 +683,7 @@ document.addEventListener('click',async event=>{
 
 const sessionChannel=typeof BroadcastChannel==='function'?new BroadcastChannel('swasthyam-session'):null;
 async function checkSession(){
-  try{const result=await request('session');if(result.user?.id!==user?.id||result.user?.role!==user?.role){sessionGeneration++;revision=-1n;clearPrivateView();user=null;Object.assign(state,{patients:[],appointments:[],prescriptions:[],notifications:[],audit:[],trash:[],notes:{}});setRole('patient');await reloadState();if(user&&user.role!=='patient')setRole(user.role);}}catch{}
+  try{const result=await request('session');if(result.user?.id!==user?.id||result.user?.role!==user?.role){sessionGeneration++;revision=-1n;clearPrivateView();user=null;Object.assign(state,{patients:[],appointments:[],prescriptions:[],notifications:[],audit:[],trash:[],notes:{},leaves:[],slots:[]});setRole('patient');await reloadState();if(user&&user.role!=='patient')setRole(user.role);}}catch{}
 }
 if(sessionChannel)sessionChannel.onmessage=checkSession;
 setInterval(()=>{if(!document.hidden)checkSession();},30000);
