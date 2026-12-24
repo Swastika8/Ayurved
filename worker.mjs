@@ -18,10 +18,23 @@ function getClinic(env) {
 
 export default {
   async fetch(request, env) {
-    if (new URL(request.url).pathname.startsWith('/api/clinic/')) {
+    const url = new URL(request.url);
+    if (url.protocol === 'http:' && env.CLINIC_ORIGIN?.startsWith('https:')) {
+      url.protocol = 'https:';
+      return Response.redirect(url, 308);
+    }
+    if (url.pathname.startsWith('/api/clinic/')) {
       try {
+        // Guards login codes, the daily email quota and passwords against repeated attempts.
+        if (/^\/api\/clinic\/auth\/(sign-in|email-otp)\//.test(url.pathname) &&
+            !(await env.AUTH_LIMIT.limit({ key: request.headers.get('cf-connecting-ip') || 'unknown' })).success) {
+          return Response.json({ error: 'Too many attempts. Wait a minute and try again.' }, {
+            status: 429, headers: { 'Cache-Control': 'no-store' }
+          });
+        }
         return await getClinic(env)(request);
-      } catch {
+      } catch (error) {
+        console.error('Clinic Worker failed:', error.message);
         return Response.json({ error: 'Clinic backend is temporarily unavailable.' }, {
           status: 503, headers: { 'Cache-Control': 'no-store' }
         });

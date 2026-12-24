@@ -17,7 +17,7 @@ export function scheduleHTML(state,date,editingId){
   const week=weekFor(date),today=indiaDate();
   const slots=state.slots.filter(s=>s.date>=week[0].key&&s.date<=week[6].key).sort((a,b)=>(a.date+a.time).localeCompare(b.date+b.time));
   return `<div class="panel-heading"><div><div class="eyebrow">APPOINTMENT AVAILABILITY</div><h3>Manage consultation slots</h3><p>Changes appear on the patient booking calendar automatically. Booked slots show the patient’s appointment.</p></div><button class="button secondary" data-action="refresh-schedule">Refresh</button></div>
-  <form id="schedule-form" class="editor-form schedule-form" data-id="${h(slot?.id||'')}">
+  <form id="schedule-form" class="editor-form schedule-form" data-id="${h(slot?.id||'')}" data-visit="${h(booking?.id||'')}">
     <h4>${slot?'Edit or reschedule slot':'Add a consultation slot'}</h4>
     <div class="form-grid"><label>Date<input name="date" type="date" min="${today}" value="${h(booking?.date||slot?.date||date)}" required></label><label>Start time<input name="time" type="time" value="${h(booking?.time||slot?.time||'09:00')}" required></label><div class="schedule-duration"><small>Duration</small><strong>${booking?clockMinutes(visitEnd(booking))-clockMinutes(booking.time):30} minutes</strong></div></div>
     ${booking?'<p class="leave-warning">This moves the entire appointment. The original times become available again unless blocked by leave.</p>':'<p class="field-help">Availability always uses 30-minute slots. Patients can combine up to three consecutive slots.</p>'}

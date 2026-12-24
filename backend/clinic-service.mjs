@@ -5,17 +5,18 @@ const publicActions = new Set(['public_site', 'photo', 'availability', 'snapshot
 const actions = new Set([
   ...publicActions, 'me', 'book', 'my_patients', 'my_appointments', 'cancel',
   'search_patients', 'patient_record', 'staff_appointments', 'set_visit_notes',
-  'complete_visit', 'save_prescription', 'add_leave', 'remove_leave', 'leaves',
+  'complete_visit', 'save_prescription', 'prescription', 'add_leave', 'remove_leave', 'leaves',
   'notifications', 'archive_patient', 'deletion_log', 'restore', 'export', 'audit',
   'save_site', 'set_visibility', 'save_review', 'review_drafts', 'add_review',
-  'archive_site', 'add_photo', 'remove_photo', 'slot_add', 'slot_edit', 'slot_remove', 'slot_week'
+  'archive_site', 'add_photo', 'slot_add', 'slot_edit', 'slot_remove', 'slot_week'
 ]);
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const maxBodyBytes = 460000;
 const authPrefix = '/api/clinic/auth/';
 const authRoutes = new Map([
   ['get-session', 'GET'], ['token', 'GET'], ['sign-in/email', 'POST'],
-  ['sign-in/social', 'POST'], ['sign-out', 'POST'], ['sign-up/email', 'POST']
+  ['sign-in/social', 'POST'], ['sign-out', 'POST'],
+  ['email-otp/send-verification-otp', 'POST'], ['sign-in/email-otp', 'POST']
 ]);
 
 class HttpError extends Error {
@@ -83,6 +84,7 @@ function databaseError(error) {
   const code = error.code;
   if (code === '28000') return new HttpError(401, 'Your session has expired.');
   if (code === '42501') return new HttpError(403, 'Access denied.');
+  if (code === 'CL001') return new HttpError(429, 'You already have 3 upcoming appointments. Cancel one before booking another, or call the clinic.');
   if (code === '23505' || code === '23P01' || code === '40001') return new HttpError(409, 'Conflict. Refresh the data before retrying.');
   if (code === 'P0002') return new HttpError(404, 'Record unavailable.');
   if (typeof code === 'string' && (code.startsWith('22') || code.startsWith('23'))) {
@@ -111,7 +113,9 @@ export function createClinicService(config, { query, cookieSecret }) {
       const value = req.headers.get(name);
       if (value) headers.set(name, value);
     }
-    const body = req.method === 'POST' ? JSON.stringify(await readJson(req)) : undefined;
+    const input = req.method === 'POST' ? await readJson(req) : undefined;
+    if (route === 'email-otp/send-verification-otp' && input.type !== 'sign-in') throw new HttpError(400, 'Unsupported code type.');
+    const body = input && JSON.stringify(input);
     const url = new URL(req.url);
     const response = await handleAuthProxyRequest({
       request: new Request(url, { method: req.method, headers, body, signal: AbortSignal.timeout(20000) }),
@@ -153,6 +157,9 @@ export function createClinicService(config, { query, cookieSecret }) {
       return { user: payload.sub, session };
     } catch (error) {
       console.info('[clinic auth] JWT verification rejected', { code: error.code || 'CLAIM_MISMATCH', claim: error.claim });
+      if (['ERR_JWKS_TIMEOUT', 'ERR_JOSE_GENERIC'].includes(error.code) || error instanceof TypeError) {
+        throw new HttpError(503, 'Sign-in could not be checked. Please try again.');
+      }
       throw new HttpError(401, 'Your session has expired. Sign in again.');
     }
   }

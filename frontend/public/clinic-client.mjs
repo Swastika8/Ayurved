@@ -15,8 +15,9 @@ export function setExpectedUser(userId){expectedUser=userId||null;}
 
 async function loadConfig() {
   const response = await fetch('/api/clinic/status', { cache: 'no-store', credentials: 'same-origin', signal: AbortSignal.timeout(5000) });
-  if (response.status === 404 || !response.headers.get('content-type')?.includes('application/json')) return false;
+  if (response.status === 404) return false;
   if (!response.ok) throw new ClinicApiError(503, 'The clinic connection is unavailable.');
+  if (!response.headers.get('content-type')?.includes('application/json')) return false;
   const config = await response.json();
   if (config.configured === false) return false;
   if (config.provider !== 'neon' || typeof config.authUrl !== 'string') throw new ClinicApiError(503, 'Clinic authentication is unavailable.');
@@ -90,16 +91,19 @@ export async function login(email,password) {
     throw new ClinicApiError(401,'Sign-in failed. Check your account details.');
   }
 }
-export async function register(name,email,password) {
+export async function sendCode(email) {
   const auth=await getAuth();
-  try {
-    const {error}=await auth.signUp.email({name,email,password});
-    if(error) throw new ClinicApiError(error.status||400,'Account could not be created.');
-    return await getIdentity();
-  } catch(error) {
-    if(error instanceof ClinicApiError) throw error;
-    throw new ClinicApiError(400,'Account could not be created. Check the details or sign in with Google.');
-  }
+  const {error}=await auth.emailOtp.sendVerificationOtp({email,type:'sign-in'}).catch(error=>({error}));
+  if(error) throw new ClinicApiError(error.status||503,error.status===429
+    ? 'Too many codes requested. Wait a minute and try again.' : 'The code could not be sent. Try again or continue with Google.');
+}
+export async function verifyCode(email,otp) {
+  const auth=await getAuth();
+  const {error}=await auth.signIn.emailOtp({email,otp}).catch(error=>({error}));
+  if(error) throw new ClinicApiError(error.status||503,error.status===429
+    ? 'Too many attempts. Wait a minute and try again.' : error.status>=400&&error.status<500
+    ? 'That code is wrong or has expired. Check it or request a new one.' : 'Sign-in could not be checked. Please try again.');
+  return getIdentity();
 }
 export async function getIdentity() {
   return request({action:'me',data:{}},await authHeaders(null));
@@ -165,7 +169,7 @@ export const prescription = row => ({
 export function bookingPayload(draft, requestId) {
   return {
     request_id: requestId, date: draft.date, time: draft.time, mode: 'clinic',
-    patient_id: draft.patientId || null, name: draft.name, phone: draft.phone,
+    patient_id: draft.patientId && draft.patientId !== 'new' ? draft.patientId : null, name: draft.name, phone: draft.phone,
     email: draft.email, age: draft.age === '' ? null : draft.age, gender: draft.gender,
     city: draft.city, symptoms: draft.symptoms, duration: draft.duration,
     history: draft.history, allergies: draft.allergies, visit_type: draft.visitType,
