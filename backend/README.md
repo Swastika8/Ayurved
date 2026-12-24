@@ -10,7 +10,7 @@
 - Database: swasthyam
 - [Open the Neon project](https://console.neon.tech/app/projects/delicate-salad-72832286)
 
-All seven ordered migrations in neon/migrations have been applied. Migration 007_safer_records.sql prevents merged patients, misdirected reschedules and lost visit notes. Migration 006_immutable_records.sql makes the audit log append-only and saved prescriptions immutable through triggers. Migration 005_updated_frontend.sql integrates the teammate's latest frontend: editable availability, longer consultations and rescheduling. It preserves earlier appointments and patient records, assigning older appointments a 30-minute duration. The previous Supabase clinic project remains paused and its data was not imported.
+All eight ordered migrations in neon/migrations have been applied. Migration 008_doctor_is_admin.sql gives the doctor full Admin rights. Migration 007_safer_records.sql prevents merged patients, misdirected reschedules and lost visit notes. Migration 006_immutable_records.sql makes the audit log append-only and saved prescriptions immutable through triggers. Migration 005_updated_frontend.sql integrates the teammate's latest frontend: editable availability, longer consultations and rescheduling. It preserves earlier appointments and patient records, assigning older appointments a 30-minute duration. The previous Supabase clinic project remains paused and its data was not imported.
 
 ## Run locally
 
@@ -36,10 +36,10 @@ The official Neon Auth SDK implements the existing Google and email/password sig
 The Node API verifies the branch-issued JWT signature, expiry, issuer, audience and authenticated role. The database verifies that the submitted session identifier belongs to the JWT subject and is still active. Roles come from the database and not browser metadata. The runtime role cannot directly access patient or Auth tables. The JWT and session identifier are independently checked against the authenticated account.
 
 - Patient: new Google users receive patient access by default. Patients can see and cancel their own appointments.
-- Doctor: the approved main Google account is enrolled when it first signs in with a verified Google identity. Staff enrollment requires a Google-created account without a pre-existing password identity.
+- Doctor: has full Admin rights (migration 008), so enroll doctors as `admin`. The approved main Google account is enrolled when it first signs in with a verified Google identity. Staff enrollment requires a Google-created account without a pre-existing password identity.
 - Admin: website management, exports, audit and restoration require a separate operator-approved enrollment.
 
-The updated account interface supports patient self-registration by email/password as well as Google sign-in. The clinic-approved main Google account has claimed its Doctor enrollment. Staff activation uses verified Google identities. Admin enrollment still requires operator approval.
+Patients sign in with a 6-digit email code or Google; both prove the email address. Password sign-in remains for existing accounts, and the site no longer offers password registration. Neon Auth must have `--require-email-verification true` and `--disable-sign-up false`: disabling sign-up also silently stops codes for new patients. The clinic-approved main Google account has claimed its Doctor enrollment. Staff activation uses verified Google identities. Admin enrollment still requires operator approval.
 
 ## Database tables
 
@@ -66,6 +66,15 @@ The booking transaction lock, range exclusion constraint and unique booking requ
 ## API
 
 GET /api/clinic/status returns configuration status and the local Auth proxy URL. POST /api/clinic/rpc accepts action, data and expected_user. It requires application/json and the specific configured Origin. Protected calls must include an Authorization Bearer JWT and X-Clinic-Session UUID. The server calls the clinic_private.dispatch function using parameterized SQL. Public content, approved photos and week-scoped availability support anonymous requests. The snapshot operation returns role-scoped data for the updated frontend. Staff manage schedules using slot_add, slot_edit, slot_remove and slot_week.
+
+## Email
+
+- Login codes are sent by Neon Auth over SMTP. Change provider with `neon neon-auth config email-provider update`; no code changes.
+- Clinic emails go through `createMailer(env).send({ to, subject, text, idempotencyKey })` in backend/email.mjs, the only file that knows a provider's API. To switch, add a function to `providers` and change `EMAIL_PROVIDER`, `EMAIL_API_KEY` and `EMAIL_FROM`. A failed send throws `EmailError`; retry only when `retryable` is true. No clinic feature sends email yet.
+
+## Backup and restore
+
+`scripts/backup.sh` writes an encrypted dump of the clinic and login tables. `scripts/restore.sh` loads one into an empty database, all or nothing. Usage is at the top of each file; both need pg_dump 17 or newer and gpg. Run neon/runtime-role.sql on a new project afterwards.
 
 ## Connection verification
 

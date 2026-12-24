@@ -9,6 +9,9 @@
   "secrets": {
     "required": ["CLINIC_DATABASE_URL", "CLINIC_NEON_AUTH_URL", "CLINIC_ORIGIN", "CLINIC_AUTH_COOKIE_SECRET"]
   },
+  "ratelimits": [
+    { "name": "AUTH_LIMIT", "namespace_id": "1001", "simple": { "limit": 10, "period": 60 } }
+  ],
   "assets": {
     "directory": "./frontend/public",
     "binding": "ASSETS",

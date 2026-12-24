@@ -582,13 +582,15 @@ const authDialog=q('#auth-dialog');
 authDialog.addEventListener('cancel',()=>{authResume=false;authAppointments=false;});
 function renderAccount(){
   const bar=q('#account-bar');
-  if(!user){bar.innerHTML='<span>NEON TRIAL · Fictional details only</span><button class="primary" data-action="sign-in">Sign in</button><button data-action="register">Create account</button>';return;}
+  if(!user){bar.innerHTML='<span>NEON TRIAL · Fictional details only</span><button class="primary" data-action="sign-in">Sign in</button>';return;}
   bar.innerHTML=`<span class="account-email">${h(user.role)} · ${h(user.email)}</span>${user.role==='patient'?'<button data-action="my-appointments">My appointments</button>':role==='patient'?'<button data-action="staff-dashboard">Staff dashboard</button>':'<button data-action="view-public">View website</button>'}<button data-action="sign-out">Sign out</button>`;
 }
-function openAuth(mode='login',message=''){
-  const activate=mode==='activate',register=mode==='register';
+function openAuth(mode='code',message='',email=''){
+  const activate=mode==='activate',verify=mode==='verify',password=mode==='login';
   const google='<button class="button secondary full-width clinic-google-button" data-action="auth-google" type="button"><img src="assets/google-g.png" width="20" height="20" alt="">Continue with Google</button>';
-  authDialog.innerHTML=`<button class="dialog-close" aria-label="Close sign in" data-action="close-auth">×</button><div class="eyebrow">SWASTHYAM ACCOUNT</div><h2 id="auth-title">${activate?'Staff access':register?'Create patient account':'Sign in'}</h2><p>${activate?'Sign in using your clinic-approved Google account to claim assigned staff access.':register?'Create your patient account to manage your appointments.':'Use your account email and password or continue with Google.'}</p>${activate?`<p id="auth-error" class="form-error" role="alert">${h(message)}</p>${google}`:`<form id="auth-form" data-mode="${mode}">${register?'<label>Name<input name="name" autocomplete="name" maxlength="80" required></label>':''}<label>Email<input name="email" type="email" autocomplete="email" maxlength="254" required></label><label>Password<input name="password" type="password" autocomplete="${register?'new-password':'current-password'}" ${register?'minlength="12"':''} maxlength="128" required></label><p id="auth-error" class="form-error" role="alert">${h(message)}</p><button class="button primary full-width" type="submit">${register?'Create account':'Sign in'}</button>${google}</form>`}<div class="auth-options"><button data-action="auth-login">Sign in</button><button data-action="auth-register">Create patient account</button><button data-action="auth-activate">Staff activation</button></div><small>Fictional trial information only.</small>`;
+  const intro=activate?'Sign in using your clinic-approved Google account to claim assigned staff access.':verify?`Enter the 6-digit code sent to ${h(email)}. It can take a minute; check spam too. If nothing arrives, send a new code or continue with Google.`:password?'Use your account email and password or continue with Google.':'Enter your email and we will send you a 6-digit code. New patients get an account automatically.';
+  const fields=verify?`<input type="hidden" name="email" value="${h(email)}"><label>Code<input name="otp" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" title="6 digits" required></label>`:`<label>Email<input name="email" type="email" autocomplete="email" maxlength="254" required></label>${password?'<label>Password<input name="password" type="password" autocomplete="current-password" maxlength="128" required></label>':''}`;
+  authDialog.innerHTML=`<button class="dialog-close" aria-label="Close sign in" data-action="close-auth">×</button><div class="eyebrow">SWASTHYAM ACCOUNT</div><h2 id="auth-title">${activate?'Staff access':verify?'Check your email':'Sign in'}</h2><p>${intro}</p>${activate?`<p id="auth-error" class="form-error" role="alert">${h(message)}</p>${google}`:`<form id="auth-form" data-mode="${mode}">${fields}<p id="auth-error" class="form-error" role="alert">${h(message)}</p><button class="button primary full-width" type="submit">${verify||password?'Sign in':'Email me a code'}</button>${google}</form>`}<div class="auth-options"><button data-action="sign-in">${verify?'Send a new code':'Use an email code'}</button><button data-action="auth-login">Use a password</button><button data-action="auth-activate">Staff activation</button></div><small>Fictional trial information only.</small>`;
   if(!authDialog.open)modal(authDialog);
 }
 function clearPrivateView(){padDraft=null;prescriptionImages.clear();selectedPatient=null;selectedVisit=null;q('#workspace').innerHTML='';q('#detail-content').innerHTML='';receipt.innerHTML='';q('#print-root').innerHTML='';for(const dialog of qa('dialog[open]'))dialog.close();draft=null;}
@@ -627,8 +629,10 @@ document.addEventListener('submit',async event=>{
   if(form.id==='auth-form'){
     event.preventDefault();const submit=q('button[type="submit"]',form);submit.disabled=true;
     try{
+      const fields=Object.fromEntries(new FormData(form));
+      if(form.dataset.mode==='code'){await request('auth/code',fields);if(form.isConnected){openAuth('verify','',fields.email);q('[name="otp"]',authDialog).focus();}return;}
       const resume=authResume;const generation=++sessionGeneration;revision=-1n;
-      const result=await request('auth/'+form.dataset.mode,Object.fromEntries(new FormData(form)));
+      const result=await request('auth/'+form.dataset.mode,fields);
       if(generation!==sessionGeneration)return;
       user=result.user;await reloadState();authDialog.close();authResume=false;
       if(resume&&draft&&booking.open){
@@ -653,8 +657,8 @@ document.addEventListener('submit',async event=>{
 document.addEventListener('click',async event=>{
   const control=event.target.closest('[data-action]');if(!control)return;
   const {action,id}=control.dataset;
-  if(action==='sign-in'||action==='auth-login')openAuth();
-  if(action==='register'||action==='auth-register')openAuth('register');
+  if(action==='sign-in')openAuth();
+  if(action==='auth-login')openAuth('login');
   if(action==='auth-activate')openAuth('activate');
   if(action==='auth-google'){control.disabled=true;try{await request('auth/google',{next:authResume?'booking':authAppointments?'appointments':''});}catch(error){q('#auth-error').textContent=error.message;control.disabled=false;}}
   if(action==='close-auth'){authDialog.close();authResume=false;authAppointments=false;}
@@ -697,8 +701,8 @@ reloadState().then(()=>{
     if(googleNext==='booking')openBooking();
     else if(user.role==='patient')renderPatientAccount();
     notify('Signed in.');
-  }else if(googleResult&&!user)openAuth('login','Google sign-in could not be completed. Please try again.');
-}).catch(error=>{if(error.status!==404){notify(error.message);if(googleResult)openAuth('login',error.message);}})
+  }else if(googleResult&&!user)openAuth('code','Google sign-in could not be completed. Please try again.');
+}).catch(error=>{if(error.status!==404){notify(error.message);if(googleResult)openAuth('code',error.message);}})
 .finally(()=>{
   if(googleResult){const url=new URL(window.location.href);url.searchParams.delete('clinic_google');url.searchParams.delete('next');history.replaceState(null,'',url);}
 });

@@ -15,7 +15,8 @@ const maxBodyBytes = 460000;
 const authPrefix = '/api/clinic/auth/';
 const authRoutes = new Map([
   ['get-session', 'GET'], ['token', 'GET'], ['sign-in/email', 'POST'],
-  ['sign-in/social', 'POST'], ['sign-out', 'POST'], ['sign-up/email', 'POST']
+  ['sign-in/social', 'POST'], ['sign-out', 'POST'],
+  ['email-otp/send-verification-otp', 'POST'], ['sign-in/email-otp', 'POST']
 ]);
 
 class HttpError extends Error {
@@ -112,7 +113,9 @@ export function createClinicService(config, { query, cookieSecret }) {
       const value = req.headers.get(name);
       if (value) headers.set(name, value);
     }
-    const body = req.method === 'POST' ? JSON.stringify(await readJson(req)) : undefined;
+    const input = req.method === 'POST' ? await readJson(req) : undefined;
+    if (route === 'email-otp/send-verification-otp' && input.type !== 'sign-in') throw new HttpError(400, 'Unsupported code type.');
+    const body = input && JSON.stringify(input);
     const url = new URL(req.url);
     const response = await handleAuthProxyRequest({
       request: new Request(url, { method: req.method, headers, body, signal: AbortSignal.timeout(20000) }),

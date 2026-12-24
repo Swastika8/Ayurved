@@ -131,8 +131,9 @@ export async function request(path,data={}) {
   if(path==='prescription') return clinic.rpc('prescription',data,lastSnapshot?.user?.id);
   if(path==='slots') return {slots:await clinic.rpc('slot_list',{...weekRange(data.date)},null)};
   if(path==='auth/google'){await clinic.startGoogle(data.next);return;}
-  if(path==='auth/login'||path==='auth/register'){
-    const auth=path==='auth/login'?await clinic.login(data.email,data.password):await clinic.register(data.name,data.email,data.password);
+  if(path==='auth/code') return clinic.sendCode(data.email);
+  if(path==='auth/login'||path==='auth/verify'){
+    const auth=path==='auth/login'?await clinic.login(data.email,data.password):await clinic.verifyCode(data.email,data.otp);
     return {user:{id:auth.user_id,role:auth.role}};
   }
   if(path==='auth/logout'){

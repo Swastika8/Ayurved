@@ -91,16 +91,19 @@ export async function login(email,password) {
     throw new ClinicApiError(401,'Sign-in failed. Check your account details.');
   }
 }
-export async function register(name,email,password) {
+export async function sendCode(email) {
   const auth=await getAuth();
-  try {
-    const {error}=await auth.signUp.email({name,email,password});
-    if(error) throw new ClinicApiError(error.status||400,'Account could not be created.');
-    return await getIdentity();
-  } catch(error) {
-    if(error instanceof ClinicApiError) throw error;
-    throw new ClinicApiError(400,'Account could not be created. Check the details or sign in with Google.');
-  }
+  const {error}=await auth.emailOtp.sendVerificationOtp({email,type:'sign-in'}).catch(error=>({error}));
+  if(error) throw new ClinicApiError(error.status||503,error.status===429
+    ? 'Too many codes requested. Wait a minute and try again.' : 'The code could not be sent. Try again or continue with Google.');
+}
+export async function verifyCode(email,otp) {
+  const auth=await getAuth();
+  const {error}=await auth.signIn.emailOtp({email,otp}).catch(error=>({error}));
+  if(error) throw new ClinicApiError(error.status||503,error.status===429
+    ? 'Too many attempts. Wait a minute and try again.' : error.status>=400&&error.status<500
+    ? 'That code is wrong or has expired. Check it or request a new one.' : 'Sign-in could not be checked. Please try again.');
+  return getIdentity();
 }
 export async function getIdentity() {
   return request({action:'me',data:{}},await authHeaders(null));

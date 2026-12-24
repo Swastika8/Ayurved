@@ -17,3 +17,6 @@ DOCTOR_MEETING_NOTES/
 /.dev.vars.*
 /.wrangler/
 /.env.cloudflare.local
+/backups/
+*.dump.gpg
+/.tools/
