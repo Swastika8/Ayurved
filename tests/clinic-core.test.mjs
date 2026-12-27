@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {seedState,restoreEntry,softDelete} from '../frontend/public/demo-core.mjs';
-import {normalizePhone,validPhone,validName,patientsMatching,validateDetails,migrateClinicState,clinicSlotAvailable,addLeave,createAppointment,queueNotification,queueFollowUpReminder,exportRows,csvExport,followUpDate} from '../frontend/public/clinic-core.mjs';
+import {appendPage,normalizePhone,validPhone,validName,patientsMatching,validateDetails,migrateClinicState,clinicSlotAvailable,addLeave,createAppointment,queueNotification,queueFollowUpReminder,exportRows,csvExport,followUpDate,weekOffsetFor} from '../frontend/public/clinic-core.mjs';
 const now=new Date('2026-12-01T04:00:00Z');
 const sample=()=>({date:'2026-12-02',time:'10:30',phone:'9876543210',name:'Alex Demo',age:'25',gender:'undisclosed',email:'demo@example.com',city:'Pune',concern:'General consultation',symptoms:'Demo concern only',duration:'Two weeks',history:'Sample history',allergies:'None recorded',mode:'clinic',channel:'sms',consent:true,visitType:'first'});
 const fresh=()=>migrateClinicState(seedState(now));
@@ -48,6 +48,9 @@ test('staff can book follow-ups beyond this week, patients cannot; follow-ups qu
   assert.throws(()=>followUpDate('2026-12-02',10));
   const v=createAppointment(state,{...sample(),date,visitType:'followup'},'doctor',now),m=state.notifications.find(n=>n.visitId===v.id&&n.kind==='followup-reminder');
   assert.equal(m.dueAt,'2026-12-30');assert.equal(m.status,'scheduled-demo-preview');
+  assert.equal(weekOffsetFor('2026-12-27', followUpDate('2026-12-27', 7)), 1);
+  assert.equal(weekOffsetFor('2026-12-27', followUpDate('2026-12-27', 15)), 3);
+  assert.equal(weekOffsetFor('2026-12-27', followUpDate('2026-12-27', 60)), 9);
   assert.throws(()=>createAppointment(state,{...sample(),date:'2027-01-02',visitType:'followup'},'patient',now),/slot/);
 });
 test('deletion log export carries retention dates; migration orders nav and backfills them',()=>{
@@ -100,4 +103,15 @@ test('one-time appointments link migration respects later administrator deletion
   state.trash=[];
   migrateClinicState(state);
   assert.equal(state.navigation.some(n=>n.id==='my-appointments'),false);
+});
+
+test('separately loaded records never advance the next page offset',()=>{
+  const page=start=>Array.from({length:100},(_,i)=>({id:start+i}));
+  const next=appendPage([...page(0),{id:250},{id:150}],page(100),100);
+  assert.equal(next.offset,200);
+  assert.equal(next.rows.length,201);
+  assert.equal(next.hasMore,true);
+  const last=appendPage(next.rows,page(200).slice(0,51),next.offset);
+  assert.equal(last.rows.length,251);
+  assert.equal(last.hasMore,false);
 });

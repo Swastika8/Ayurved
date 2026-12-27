@@ -9,6 +9,11 @@ export class EmailError extends Error {
   }
 }
 
+function parseSender(from) {
+  const match = /^\s*(.+?)\s*<([^<>@\s]+@[^<>@\s]+)>\s*$/.exec(from);
+  return match ? { name: match[1].replace(/^["']|["']$/g, ''), address: match[2] } : { address: from.trim() };
+}
+
 // Each provider turns a message into a request and reads the message ID from the reply.
 const providers = {
   resend: {
@@ -17,6 +22,22 @@ const providers = {
       body: JSON.stringify({ from, to: [to], subject, text })
     }],
     id: reply => reply.id
+  },
+  zeptomail: {
+    request: ({ from, to, subject, text, idempotencyKey }, apiKey, env) => [
+      env.EMAIL_ENDPOINT || 'https://api.zeptomail.in/v1.1/email',
+      {
+        headers: { Accept: 'application/json', Authorization: 'Zoho-enczapikey ' + apiKey },
+        body: JSON.stringify({
+          from: parseSender(from),
+          to: [{ email_address: { address: to } }],
+          subject,
+          textbody: text,
+          client_reference: idempotencyKey
+        })
+      }
+    ],
+    id: reply => reply.request_id || reply.data?.[0]?.message_id || ''
   }
 };
 
@@ -32,7 +53,7 @@ export function createMailer(env, fetcher = fetch) {
     // idempotencyKey must stay the same when one message is retried, so it is not delivered twice.
     async send({ to, subject, text, idempotencyKey }) {
       if (!to || !subject || !text || !idempotencyKey) throw new EmailError('Incomplete email.', false);
-      const [url, options] = provider.request({ from, to, subject, text, idempotencyKey }, apiKey);
+      const [url, options] = provider.request({ from, to, subject, text, idempotencyKey }, apiKey, env);
       let response;
       try {
         response = await fetcher(url, { method: 'POST', signal: AbortSignal.timeout(10000), ...options,

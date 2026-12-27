@@ -10,7 +10,7 @@
 - Database: swasthyam
 - [Open the Neon project](https://console.neon.tech/app/projects/delicate-salad-72832286)
 
-All eight ordered migrations in neon/migrations have been applied. Migration 008_doctor_is_admin.sql gives the doctor full Admin rights. Migration 007_safer_records.sql prevents merged patients, misdirected reschedules and lost visit notes. Migration 006_immutable_records.sql makes the audit log append-only and saved prescriptions immutable through triggers. Migration 005_updated_frontend.sql integrates the teammate's latest frontend: editable availability, longer consultations and rescheduling. It preserves earlier appointments and patient records, assigning older appointments a 30-minute duration. The previous Supabase clinic project remains paused and its data was not imported.
+Migrations 001 through 008 were previously applied. Apply the updated `neon/migrations/009_r2_photos_and_notifications.sql` before deploying this Worker, including on branches that ran an earlier draft of 009. It adds R2 photo keys, paged staff records and notification leases. Migration 008_doctor_is_admin.sql gives the doctor full Admin rights. Migration 007_safer_records.sql prevents merged patients, misdirected reschedules and lost visit notes. Migration 006_immutable_records.sql makes the audit log append-only and saved prescriptions immutable through triggers. Migration 005_updated_frontend.sql integrates the teammate's latest frontend: editable availability, longer consultations and rescheduling. It preserves earlier appointments and patient records, assigning older appointments a 30-minute duration. The previous Supabase clinic project remains paused and its data was not imported.
 
 ## Run locally
 
@@ -52,7 +52,7 @@ In the Neon project open Tables, select branch main, database swasthyam, and sch
 | Search, notes and visit completion | patients, appointments | Doctor, Admin |
 | Letterpad and prescription history | prescriptions | Doctor, Admin |
 | Leave and blocked slots | leaves, appointments | Doctor, Admin |
-| Appointment and follow-up notification previews | notifications | Doctor, Admin |
+| Appointment and follow-up notifications | notifications | Doctor, Admin |
 | Clinic profile, cards, navigation and visibility | site_settings | Public read, Admin edit |
 | Clinic and doctor images | photos | Public read, Admin edit |
 | Review cards and reply drafts | review_cards, review_drafts | Public cards, Admin edit |
@@ -70,11 +70,21 @@ GET /api/clinic/status returns configuration status and the local Auth proxy URL
 ## Email
 
 - Login codes are sent by Neon Auth over SMTP. Change provider with `neon neon-auth config email-provider update`; no code changes.
-- Clinic emails go through `createMailer(env).send({ to, subject, text, idempotencyKey })` in backend/email.mjs, the only file that knows a provider's API. To switch, add a function to `providers` and change `EMAIL_PROVIDER`, `EMAIL_API_KEY` and `EMAIL_FROM`. A failed send throws `EmailError`; retry only when `retryable` is true. No clinic feature sends email yet.
+- Clinic emails go through `createMailer(env).send({ to, subject, text, idempotencyKey })` in backend/email.mjs, the only file that knows a provider's API. To switch, add a function to `providers` and change `EMAIL_PROVIDER`, `EMAIL_API_KEY` and `EMAIL_FROM`. A failed send throws `EmailError`; retry only when `retryable` is true. The Worker checks every 15 minutes. Only configured channels are claimed, and dispatch skips visits that have already started. Review existing previews for upcoming appointments before enabling email. Claims expire after ten minutes. If a provider accepts mail but the acknowledgement fails, a retry can still duplicate delivery unless the provider enforces idempotency.
 
 ## Backup and restore
 
 `scripts/backup.sh` writes an encrypted dump of the clinic and login tables. `scripts/restore.sh` loads one into an empty database, all or nothing. Usage is at the top of each file; both need pg_dump 17 or newer and gpg. Run neon/runtime-role.sql on a new project afterwards.
+
+The nightly workflow writes a separate encrypted photo archive after uploading the database dump. Its R2 credentials need list and read access to the photo bucket and write access to a separate private backup bucket. The source defaults to `swasthyam-photos`. Set the GitHub Actions variable `R2_PHOTO_BUCKET` if the Worker uses a different bucket. Both archives use `BACKUP_PASSPHRASE`.
+
+To restore photos, download the matching `photos-*.tar.gpg` file from the backup bucket. Run the following in an empty recovery directory with the archive path in `PHOTO_ARCHIVE` and an empty destination bucket in `RESTORE_BUCKET`. Check the restored keys against `clinic_private.photos.storage_key` before switching the Worker binding.
+
+~~~sh
+set -eo pipefail
+gpg --decrypt "$PHOTO_ARCHIVE" | tar -xf -
+aws s3 sync photos/ "s3://${RESTORE_BUCKET:?}/photos/" --endpoint-url "https://${CF_ACCOUNT_ID:?}.r2.cloudflarestorage.com"
+~~~
 
 ## Connection verification
 
@@ -86,6 +96,6 @@ GET /api/clinic/status returns configuration status and the local Auth proxy URL
 - Rolled-back database checks passed for 45-minute reservation, retry idempotency, overlapping-slot rejection, cancellation, returning patient reuse, adding/editing/removing slots, and rescheduling a 75-minute appointment with a notification preview. Existing data was preserved.
 - Full browser workflows for email/password registration, staff and Admin workflows, multi-account isolation and concurrent/load testing are pending.
 
-Notification previews are stored. Real SMS, WhatsApp and email delivery, payment processing, video consultation rooms and Google Business Profile publishing need additional provider integration. Clinical permanent purge remains disabled. Use fictional records until production privacy, security, recovery and capacity requirements are verified.
+SMS and WhatsApp remain previews. Real SMS and WhatsApp delivery, payment processing, video consultation rooms and Google Business Profile publishing need additional provider integration. Clinical permanent purge remains disabled. Use fictional records until production privacy, security, recovery and capacity requirements are verified.
 
 [Neon plans](https://neon.com/docs/introduction/plans) | [Neon Auth](https://neon.com/auth) | [Connection pooling](https://neon.com/docs/connect/connection-pooling)
