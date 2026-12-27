@@ -35,22 +35,25 @@ function weekRange(date=indiaDate()) {
   return {start:week[0].key,end:week.at(-1).key};
 }
 
-async function publicPhoto(photo) {
-  if(!photos.has(photo.id)) {
-    const {data}=await clinic.rpc('photo',{id:photo.id},null);
-    if(typeof data!=='string'||!/^[A-Za-z0-9+/=\r\n]+$/.test(data)) throw new Error('Invalid clinic image.');
-    photos.set(photo.id,'data:image/webp;base64,'+data.replace(/\s/g,''));
-  }
-  return {...photo,remote:true,src:photos.get(photo.id)};
+function publicPhoto(photo) {
+  return { ...photo, remote: true, src: `/api/clinic/photos/${encodeURIComponent(photo.id)}` };
+}
+
+function mapPrescription(row, state) {
+  return {
+    ...clinic.prescription(row),
+    address: { text: state.address.text },
+    doctor: { name: row.doctor_name, credentials: state.doctor.credentials }
+  };
 }
 
 async function readState(scheduleDate,expected) {
   const signedIn=await identity();
   if(expected && signedIn?.id!==expected) throw new clinic.ClinicApiError(401,'The browser session has changed.');
-  const raw=await clinic.rpc('snapshot',{},signedIn?.id||null);
+  const raw=await clinic.rpc('snapshot',{paged:true},signedIn?.id||null);
   if(signedIn && raw.user?.id!==signedIn.id) throw new clinic.ClinicApiError(401,'Your clinic session has expired.');
   const data=raw.site, state=migrateClinicState(seedState());
-  const publicPhotos=await Promise.all((data.photos||[]).map(publicPhoto));
+  const publicPhotos=(data.photos||[]).map(publicPhoto);
   state.hospital=data.hospital||state.hospital;
   state.doctor={...state.doctor,name:data.doctor_name||state.doctor.name,credentials:data.credentials||state.doctor.credentials,
     achievements:data.achievements||[],awardPhotos:data.award_photos||[],photo:publicPhotos.find(p=>p.target==='doctor')?.id||state.doctor.photo};
@@ -64,10 +67,13 @@ async function readState(scheduleDate,expected) {
   state.patients=raw.patients||[];
   state.appointments=(raw.appointments||[]).map(visit);
   state.leaves=(raw.leaves||[]).map(clinic.leave);
-  state.prescriptions=(raw.prescriptions||[]).map(row=>({...clinic.prescription(row),address:{text:state.address.text},doctor:{name:row.doctor_name,credentials:state.doctor.credentials}}));
-  state.notifications=(raw.notifications||[]).filter(n=>n.status==='preview').map(clinic.notification);
+  state.prescriptions=(raw.prescriptions||[]).map(row=>mapPrescription(row,state));
+  state.notifications=(raw.notifications||[]).filter(n=>n.status!=='void').map(clinic.notification);
   state.audit=(raw.audit||[]).map(clinic.audit);
   state.trash=(raw.trash||[]).filter(e=>!e.restored_at).map(clinic.archive);
+  state.stats=raw.stats||null;
+  state.pageOffsets={patients:state.patients.length,appointments:state.appointments.length};
+  state.hasMore=raw.has_more||{patients:false,appointments:false,prescriptions:false};
   state.reviews=(data.reviews||[]).map(review=>{
     const draft=(raw.drafts||[]).find(d=>d.review_id===review.id);
     return {...review,replyDraft:draft?.reply||'',replySavedAt:draft?.updated_at};
@@ -129,6 +135,17 @@ export async function request(path,data={}) {
   if(path==='state') return readState(data.scheduleDate);
   if(path==='session') return {user:await identity()};
   if(path==='prescription') return clinic.rpc('prescription',data,lastSnapshot?.user?.id);
+  if(path==='patients/search') return {patients:await clinic.rpc('search_patients',{query:data.query||'',offset:data.offset||0},lastSnapshot?.user?.id)};
+  if(path==='patient/record'){
+    const rec=await clinic.rpc('patient_record',{id:data.id},lastSnapshot?.user?.id);
+    const snapshotState=lastSnapshot?.state||{address:{text:''},doctor:{credentials:''}};
+    return {
+      patient:rec.patient,
+      appointments:(rec.appointments||[]).map(visit),
+      prescriptions:(rec.prescriptions||[]).map(row=>mapPrescription(row,snapshotState))
+    };
+  }
+  if(path==='appointments/page') return {appointments:(await clinic.rpc('staff_appointments',{offset:data.offset||0},lastSnapshot?.user?.id)).map(visit)};
   if(path==='slots') return {slots:await clinic.rpc('slot_list',{...weekRange(data.date)},null)};
   if(path==='auth/google'){await clinic.startGoogle(data.next);return;}
   if(path==='auth/code') return clinic.sendCode(data.email);

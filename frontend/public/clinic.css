@@ -37,7 +37,8 @@
 .faq-bot-panel li button:hover{background:#eadfbe}
 /* Booking + staff follow-up */
 .mode-choice .mode-disabled{opacity:.55;cursor:not-allowed}
-.followup-quick{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0}
+.followup-quick{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:10px 0}
+.followup-quick>span{font-size:12px;color:#5d7154}
 .followup-btn{font-size:12px;padding:6px 10px}
 .plogin-list{display:grid;gap:8px;margin:12px 0}
 .plogin-list article{display:flex;align-items:center;justify-content:space-between;gap:10px;border:1px solid #d9d0b4;border-radius:8px;padding:10px}

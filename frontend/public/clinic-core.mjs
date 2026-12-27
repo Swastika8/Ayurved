@@ -76,6 +76,10 @@ export function followUpDate(from,days){
   if(!FOLLOWUP_DAYS.includes(days))throw new Error('Choose 7, 15, 30 or 60 days.');
   return addDays(from,days);
 }
+export function weekOffsetFor(fromDate,targetDate){
+  const monday=key=>{const d=new Date(`${key}T12:00:00Z`);d.setUTCDate(d.getUTCDate()-(d.getUTCDay()+6)%7);return d.getTime();};
+  return Math.max(0,Math.round((monday(targetDate)-monday(fromDate))/(7*86400000)));
+}
 export function queueFollowUpReminder(state,visit,now=new Date()){
   const p=state.patients.find(p=>p.id===visit.patientId);if(!p)return null;
   // The reminder is due two days before the visit. If that date is today or already past (visit is
@@ -124,4 +128,14 @@ export function migrateClinicState(state){
   }
   for(const e of state.trash||[])if(!e.retainUntil)e.retainUntil=retainUntil(e.kind,new Date(e.at||Date.now()));
   return state;
+}
+
+export function mergeUniqueById(existing,incoming){
+  const map=new Map(existing.map(item=>[item.id,item]));
+  for(const item of incoming)map.set(item.id,item);
+  return [...map.values()];
+}
+// A record opened separately may already be cached, but consumes no page offset.
+export function appendPage(existing,incoming,offset){
+  return {rows:mergeUniqueById(existing,incoming),offset:offset+incoming.length,hasMore:incoming.length===100};
 }

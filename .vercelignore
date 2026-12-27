@@ -1,0 +1,10 @@
+# Upload only what the site needs; never notes, quotations or local credentials.
+/*
+!/api
+!/backend
+!/frontend
+!/server.mjs
+!/worker.mjs
+!/package.json
+!/package-lock.json
+!/vercel.json

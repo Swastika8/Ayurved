@@ -13,6 +13,7 @@ const actions = new Set([
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const maxBodyBytes = 460000;
 const authPrefix = '/api/clinic/auth/';
+const photoPrefix = '/api/clinic/photos/';
 const authRoutes = new Map([
   ['get-session', 'GET'], ['token', 'GET'], ['sign-in/email', 'POST'],
   ['sign-in/social', 'POST'], ['sign-out', 'POST'],
@@ -93,7 +94,28 @@ function databaseError(error) {
   return new HttpError(503, 'Clinic database is unavailable. Please try again.');
 }
 
-export function createClinicService(config, { query, cookieSecret }) {
+function decodeWebpBase64(encoded) {
+  if (typeof encoded !== 'string' || !encoded || encoded.length > 420000) {
+    throw new HttpError(400, 'Compressed WebP photo required.');
+  }
+  const binary = atob(encoded);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+  if (bytes.length < 12 || bytes.length > 300000 ||
+      bytes[0] !== 0x52 || bytes[1] !== 0x49 || bytes[2] !== 0x46 || bytes[3] !== 0x46 ||
+      bytes[8] !== 0x57 || bytes[9] !== 0x45 || bytes[10] !== 0x42 || bytes[11] !== 0x50) {
+    throw new HttpError(400, 'Compressed WebP required.');
+  }
+  return bytes;
+}
+
+function encodeBase64(bytes) {
+  let binary = '';
+  for (let i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i]);
+  return btoa(binary);
+}
+
+export function createClinicService(config, { query, cookieSecret, photoStore = null }) {
   if (config && (!query || typeof cookieSecret !== 'string' || cookieSecret.length < 32)) {
     throw new Error('Database query and a secure authentication cookie secret are required.');
   }
@@ -164,6 +186,37 @@ export function createClinicService(config, { query, cookieSecret }) {
     }
   }
 
+  async function servePhoto(pathname) {
+    const id = pathname.slice(photoPrefix.length);
+    if (!uuid.test(id)) throw new HttpError(404, 'Photo unavailable.');
+    let result;
+    try {
+      const rows = await query('select clinic_private.dispatch(null,null,$1::text,$2::jsonb) as result',
+        ['photo', JSON.stringify({ id })]);
+      result = rows[0].result;
+    } catch (error) {
+      throw databaseError(error);
+    }
+    const headers = {
+      'Content-Type': 'image/webp',
+      'Cache-Control': 'public, max-age=3600',
+      'X-Content-Type-Options': 'nosniff'
+    };
+    if (result?.storage_key) {
+      if (!photoStore) throw new HttpError(503, 'Photo storage is unavailable.');
+      const obj = await photoStore.get(result.storage_key);
+      if (!obj) throw new HttpError(404, 'Photo unavailable.');
+      return new Response(obj.body, { status: 200, headers });
+    }
+    if (typeof result?.data === 'string') {
+      const binary = atob(result.data.replace(/\s/g, ''));
+      const bytes = new Uint8Array(binary.length);
+      for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+      return new Response(bytes, { status: 200, headers });
+    }
+    throw new HttpError(404, 'Photo unavailable.');
+  }
+
   return async function clinicApi(req) {
     const url = new URL(req.url);
     const pathname = url.pathname;
@@ -173,6 +226,9 @@ export function createClinicService(config, { query, cookieSecret }) {
         return json(200, { configured: Boolean(config), ...(config && { authUrl: config.origin + '/api/clinic/auth', provider: 'neon' }) });
       }
       if (!config) throw new HttpError(503, 'Clinic backend is not configured.');
+      if (pathname.startsWith(photoPrefix) && req.method === 'GET') {
+        return await servePhoto(pathname);
+      }
       if (url.origin !== config.origin) throw new HttpError(403, 'Request origin is not allowed.');
       if (pathname.startsWith(authPrefix)) return await proxyAuth(req, pathname);
       if (req.method !== 'POST' || req.headers.get('origin') !== config.origin) throw new HttpError(403, 'Request origin is not allowed.');
@@ -184,6 +240,31 @@ export function createClinicService(config, { query, cookieSecret }) {
       if (!publicActions.has(body.action) && !actor) throw new HttpError(401, 'Sign in required.');
       const data = body.data ?? {};
       if (typeof data !== 'object' || data === null || Array.isArray(data)) throw new HttpError(400, 'Invalid operation data.');
+      if (body.action === 'add_photo' && photoStore) {
+        let me;
+        try {
+          const authRows = await query('select clinic_private.dispatch($1::uuid,$2::uuid,$3::text,$4::jsonb) as result',
+            [actor.user, actor.session, 'me', '{}']);
+          me = authRows[0].result;
+        } catch (error) {
+          throw databaseError(error);
+        }
+        if (me?.role !== 'admin') throw new HttpError(403, 'Admin access required.');
+        const bytes = decodeWebpBase64(data.data);
+        const photoId = crypto.randomUUID();
+        const storageKey = `photos/${photoId}.webp`;
+        await photoStore.put(storageKey, bytes, { contentType: 'image/webp' });
+        try {
+          const rows = await query('select clinic_private.dispatch($1::uuid,$2::uuid,$3::text,$4::jsonb) as result',
+            [actor.user, actor.session, 'add_photo', JSON.stringify({
+              id: photoId, title: data.title, target: data.target, storage_key: storageKey
+            })]);
+          return json(200, rows[0].result);
+        } catch (error) {
+          await photoStore.delete(storageKey).catch(() => {});
+          throw databaseError(error);
+        }
+      }
       let result;
       try {
         const rows = await query('select clinic_private.dispatch($1::uuid,$2::uuid,$3::text,$4::jsonb) as result',
@@ -192,6 +273,13 @@ export function createClinicService(config, { query, cookieSecret }) {
       } catch (error) {
         if (body.action === 'me') console.info('[clinic auth] Database identity check failed', { code: error.code });
         throw databaseError(error);
+      }
+      if (body.action === 'photo' && result?.storage_key) {
+        if (!photoStore) throw new HttpError(503, 'Photo storage is unavailable.');
+        const obj = await photoStore.get(result.storage_key);
+        if (!obj) throw new HttpError(404, 'Photo unavailable.');
+        const bytes = new Uint8Array(await obj.arrayBuffer());
+        result = { data: encodeBase64(bytes) };
       }
       return json(200, result);
     } catch (error) {

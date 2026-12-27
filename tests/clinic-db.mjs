@@ -143,3 +143,68 @@ test('patients cannot run staff actions and strangers see no records', async () 
   assert.deepEqual((await call(null, 'snapshot')).appointments, []);
   await fails('28000', null, 'my_patients');
 });
+
+test('migration 009 supports paged snapshots, R2 photo keys, and cron notification dispatch', async () => {
+  const booked = await call('patient', 'book', visit('09:00', { channel: 'email', email: 'p@example.com' }));
+  const paged = await call('doctor', 'snapshot', { paged: true });
+  assert.equal(paged.paged, true);
+  assert.ok(paged.stats.patients >= 1);
+  assert.ok(paged.stats.confirmed >= 1);
+
+  const due = await db.query(`select clinic_private.dispatch(null, null, 'due_notifications', '{"internal":"cron","channels":["email"]}'::jsonb) r`);
+  const targetNotice = due.rows[0].r.find(n => n.visit_id === booked.id);
+  assert.ok(targetNotice);
+  assert.equal('symptoms' in targetNotice, false);
+
+  await db.query(`select clinic_private.dispatch(null, null, 'mark_notification', $1::jsonb)`, [
+    JSON.stringify({ internal: 'cron', id: targetNotice.id, claim_id: targetNotice.claim_id, status: 'sent', provider_id: 'email-1' })
+  ]);
+  assert.equal((await notices(booked.id, 'appointment-confirmation')).length, 0);
+
+  const photoId = uuid();
+  await call('admin', 'add_photo', { id: photoId, title: 'Clinic', target: 'gallery', storage_key: `photos/${photoId}.webp` });
+  assert.deepEqual(await call(null, 'photo', { id: photoId }), { storage_key: `photos/${photoId}.webp` });
+});
+
+test('cron skips disabled channels and past visits, leases notices and rejects stale acknowledgements', async () => {
+  const sms = await call('doctor', 'book', visit('09:00'));
+  await db.query(`insert into clinic_private.notifications(visit_id,kind,channel,destination,created_at)
+    select $1,'appointment-confirmation','sms','9000000123',now()-interval '1 day' from generate_series(1,25)`, [sms.id]);
+  const email = { channel: 'email', email: 'p@example.com' };
+  const past = await call('doctor', 'book', visit('09:30', email));
+  await db.query("update clinic_private.appointments set date=current_date-2 where id=$1", [past.id]);
+  const current = await call('doctor', 'book', visit('10:00', email));
+  const claim = () => call(null, 'due_notifications', { internal: 'cron', channels: ['email'] });
+  const batch = await claim();
+  assert.ok(batch.every(n => n.channel === 'email' && n.visit_id !== past.id));
+  const first = batch.find(n => n.visit_id === current.id);
+  assert.ok(first?.claim_id);
+  assert.ok(!(await claim()).some(n => n.id === first.id));
+  await db.query("update clinic_private.notifications set claim_until=now()-interval '1 minute' where id=$1", [first.id]);
+  const second = (await claim()).find(n => n.id === first.id);
+  assert.notEqual(second.claim_id, first.claim_id);
+  const ack = { internal: 'cron', id: first.id, status: 'sent' };
+  await fails('P0002', null, 'mark_notification', { ...ack, claim_id: first.claim_id });
+  await call(null, 'mark_notification', { ...ack, claim_id: second.claim_id });
+});
+
+test('staff appointments include contact details outside page one and search reaches page two', async () => {
+  await db.query(`insert into clinic_private.patients(name,phone)
+    select 'AAA Fixture '||i,'9000000123' from generate_series(1,101) i`);
+  const booked = await call('doctor', 'book', visit('09:00'));
+  const snapshot = await call('doctor', 'snapshot', { paged: true });
+  assert.ok(!snapshot.patients.some(p => p.id === booked.patient_id));
+  const row = snapshot.appointments.find(a => a.id === booked.id);
+  assert.equal(row.patient_name, 'Fictional Patient');
+  assert.equal(row.phone, '9000000123');
+  const first = await call('doctor', 'search_patients', { query: 'AAA Fixture' });
+  const second = await call('doctor', 'search_patients', { query: 'AAA Fixture', offset: 100 });
+  assert.equal(new Set([...first,...second].map(p => p.id)).size, 101);
+});
+
+test('rescheduling replaces pending confirmation with a single current update', async () => {
+  const { id } = await call('patient', 'book', visit('09:00'));
+  await call('doctor', 'slot_edit', { id: await slot('09:00'), date: other, time: '09:00', confirmation: 'delete', visit_id: id });
+  const due = await call(null, 'due_notifications', { internal: 'cron', channels: ['sms'] });
+  assert.deepEqual(due.filter(n => n.visit_id === id).map(n => [n.kind,n.visit_date]), [['appointment-rescheduled',other]]);
+});
