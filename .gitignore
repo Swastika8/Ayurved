@@ -20,3 +20,4 @@ DOCTOR_MEETING_NOTES/
 /backups/
 *.dump.gpg
 /.tools/
+/mobile/www/
