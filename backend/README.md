@@ -10,7 +10,7 @@
 - Database: swasthyam
 - [Open the Neon project](https://console.neon.tech/app/projects/delicate-salad-72832286)
 
-Migrations 001 through 008 were previously applied. Apply the updated `neon/migrations/009_r2_photos_and_notifications.sql` before deploying this Worker, including on branches that ran an earlier draft of 009. It adds R2 photo keys, paged staff records and notification leases. Migration 008_doctor_is_admin.sql gives the doctor full Admin rights. Migration 007_safer_records.sql prevents merged patients, misdirected reschedules and lost visit notes. Migration 006_immutable_records.sql makes the audit log append-only and saved prescriptions immutable through triggers. Migration 005_updated_frontend.sql integrates the teammate's latest frontend: editable availability, longer consultations and rescheduling. It preserves earlier appointments and patient records, assigning older appointments a 30-minute duration. The previous Supabase clinic project remains paused and its data was not imported.
+Migrations 001 through 008 were previously applied. Apply the updated `neon/migrations/009_r2_photos_and_notifications.sql` before deploying this Worker, including on branches that ran an earlier draft of 009. It adds R2 photo keys, paged staff records, notification leases, booking limits, patient links for clinic-booked visits and visit note history. Migration 008_doctor_is_admin.sql gives the doctor full Admin rights. Migration 007_safer_records.sql prevents merged patients, misdirected reschedules and lost visit notes. Migration 006_immutable_records.sql makes the audit log append-only and saved prescriptions immutable through triggers. Migration 005_updated_frontend.sql integrates the teammate's latest frontend: editable availability, longer consultations and rescheduling. It preserves earlier appointments and patient records, assigning older appointments a 30-minute duration. The previous Supabase clinic project remains paused and its data was not imported.
 
 ## Run locally
 
@@ -35,7 +35,7 @@ The official Neon Auth SDK implements the existing Google and email/password sig
 
 The Node API verifies the branch-issued JWT signature, expiry, issuer, audience and authenticated role. The database verifies that the submitted session identifier belongs to the JWT subject and is still active. Roles come from the database and not browser metadata. The runtime role cannot directly access patient or Auth tables. The JWT and session identifier are independently checked against the authenticated account.
 
-- Patient: new Google users receive patient access by default. Patients can see and cancel their own appointments.
+- Patient: new Google users receive patient access by default. Patients can see and cancel their own appointments. A visit booked by staff appears once the patient signs in with the verified email saved on their record, so staff must check that email. An account can make 6 bookings in 24 hours, counting cancelled ones.
 - Doctor: has full Admin rights (migration 008), so enroll doctors as `admin`. The approved main Google account is enrolled when it first signs in with a verified Google identity. Staff enrollment requires a Google-created account without a pre-existing password identity.
 - Admin: website management, exports, audit and restoration require a separate operator-approved enrollment.
 
@@ -50,6 +50,7 @@ In the Neon project open Tables, select branch main, database swasthyam, and sch
 | Booking, availability and cancellation | appointments, slots, patients, patient_access | Patient (own), Doctor, Admin |
 | Add, remove, edit or reschedule slots | slots, appointments | Doctor, Admin |
 | Search, notes and visit completion | patients, appointments | Doctor, Admin |
+| Replaced visit notes | visit_note_versions | Doctor, Admin (append-only) |
 | Letterpad and prescription history | prescriptions | Doctor, Admin |
 | Leave and blocked slots | leaves, appointments | Doctor, Admin |
 | Appointment and follow-up notifications | notifications | Doctor, Admin |
@@ -70,7 +71,7 @@ GET /api/clinic/status returns configuration status and the local Auth proxy URL
 ## Email
 
 - Login codes are sent by Neon Auth over SMTP. Change provider with `neon neon-auth config email-provider update`; no code changes.
-- Clinic emails go through `createMailer(env).send({ to, subject, text, idempotencyKey })` in backend/email.mjs, the only file that knows a provider's API. To switch, add a function to `providers` and change `EMAIL_PROVIDER`, `EMAIL_API_KEY` and `EMAIL_FROM`. A failed send throws `EmailError`; retry only when `retryable` is true. The Worker checks every 15 minutes. Only configured channels are claimed, and dispatch skips visits that have already started. Review existing previews for upcoming appointments before enabling email. Claims expire after ten minutes. If a provider accepts mail but the acknowledgement fails, a retry can still duplicate delivery unless the provider enforces idempotency.
+- Clinic emails go through `createMailer(env).send({ to, subject, text, idempotencyKey })` in backend/email.mjs, the only file that knows a provider's API. To switch, add a function to `providers` and change `EMAIL_PROVIDER`, `EMAIL_API_KEY` and `EMAIL_FROM`. A failed send throws `EmailError`; retry only when `retryable` is true. The Worker checks every 15 minutes. Only configured channels are claimed, and dispatch skips visits that have already started. Emails for an online booking go to the account that made it; emails for a staff booking go to the patient's recorded address. Review existing previews for upcoming appointments before enabling email. Claims expire after ten minutes. If a provider accepts mail but the acknowledgement fails, a retry can still duplicate delivery unless the provider enforces idempotency.
 
 ## Backup and restore
 

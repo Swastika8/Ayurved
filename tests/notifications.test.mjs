@@ -83,11 +83,23 @@ test('Worker reports handled server failures without request identifiers', async
     return new Response('');
   });
   const ctx = { waitUntil: task => pending.push(task) };
-  const env = { SENTRY_DSN: 'https://abc123@o123.ingest.sentry.io/456' };
+  const env = { SENTRY_DSN: 'https://abc123@o123.ingest.sentry.io/456', API_LIMIT: { limit: async () => ({ success: true }) } };
   const response = await worker.fetch(new Request('https://example.org/api/clinic/photos/private-id'), env, ctx);
   await Promise.all(pending);
   assert.equal(response.status, 503);
   assert.equal(events.length, 1);
   assert.match(events[0], /photo returned HTTP 503/);
   assert.doesNotMatch(events[0], /private-id/);
+});
+
+test('Worker limits login and other API requests separately', async () => {
+  const worker = (await import('../worker.mjs')).default;
+  const used = [];
+  const limiter = name => ({ limit: async ({ key }) => { used.push([name, key]); return { success: false }; } });
+  const env = { AUTH_LIMIT: limiter('auth'), API_LIMIT: limiter('api') };
+  for (const path of ['rpc', 'auth/get-session', 'auth/sign-in/email', 'auth/email-otp/send-verification-otp']) {
+    const response = await worker.fetch(new Request('https://example.org/api/clinic/' + path, { headers: { 'cf-connecting-ip': '192.0.2.1' } }), env);
+    assert.equal(response.status, 429);
+  }
+  assert.deepEqual(used, ['api', 'api', 'auth', 'auth'].map(name => [name, '192.0.2.1']));
 });

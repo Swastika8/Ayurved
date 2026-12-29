@@ -208,3 +208,61 @@ test('rescheduling replaces pending confirmation with a single current update', 
   const due = await call(null, 'due_notifications', { internal: 'cron', channels: ['sms'] });
   assert.deepEqual(due.filter(n => n.visit_id === id).map(n => [n.kind,n.visit_date]), [['appointment-rescheduled',other]]);
 });
+
+test('cancelling does not reset the daily booking limit; staff are not limited', async () => {
+  const request = visit('09:00');
+  for (let i = 0; i < 6; i++) {
+    const { id } = await call('patient', 'book', i ? visit('09:00') : request);
+    await call('patient', 'cancel', { id, confirmation: 'delete' });
+  }
+  await fails('CL002', 'patient', 'book', visit('09:00'));
+  assert.equal((await call('patient', 'book', request)).status, 'cancelled');
+  await db.query(`update clinic_private.appointments set created_at=now()-interval '25 hours' where requested_by=$1`, [users.patient.id]);
+  await call('patient', 'book', visit('09:00'));
+  for (const time of ['09:30', '10:00', '10:30', '11:00', '11:30', '14:00', '14:30']) await call('doctor', 'book', visit(time));
+});
+
+test('online booking emails go only to the account that booked; staff bookings use the patient email', async () => {
+  const destinations = async id => (await db.query('select distinct destination from clinic_private.notifications where visit_id=$1', [id])).rows.map(r => r.destination);
+  const typed = { channel: 'email', email: 'stranger@example.com', visit_type: 'followup' };
+  const online = await call('patient', 'book', visit('09:00', typed));
+  const desk = await call('doctor', 'book', visit('09:30', typed));
+  const phone = await call('patient', 'book', visit('10:00'));
+  await call('doctor', 'add_leave', { start: day, end: day, confirmation: 'delete' });
+  await call('doctor', 'slot_edit', { id: await slot('09:00'), date: other, time: '09:00', confirmation: 'delete', visit_id: online.id });
+  for (const { id } of [online, desk, phone]) await call('doctor', 'cancel', { id, confirmation: 'delete' });
+  assert.deepEqual(await destinations(online.id), [users.patient.id + '@example.com']);
+  assert.deepEqual(await destinations(desk.id), ['stranger@example.com']);
+  assert.deepEqual(await destinations(phone.id), ['9000000123']);
+});
+
+test('clinic-booked visits reach only the verified owner of the recorded email', async () => {
+  const email = users.patient.id.toUpperCase() + '@example.com';
+  const desk = await call('doctor', 'book', visit('09:00', { email }));
+  const online = await call('rival', 'book', visit('09:30', { email }));
+  const mine = async user => (await call(user, 'snapshot')).appointments.map(v => v.id);
+  assert.deepEqual(await mine('patient'), []);
+  await db.query('update neon_auth."user" set "emailVerified"=true where id=any($1)', [[users.patient.id, users.rival.id]]);
+  assert.deepEqual(await mine('patient'), [desk.id]);
+  assert.deepEqual(await mine('patient'), [desk.id]);
+  assert.deepEqual(await mine('rival'), [online.id]);
+  const { rows } = await db.query(`select 1 from clinic_private.audit_log where action='patient-access-linked' and entity_id=$1`, [desk.patient_id]);
+  assert.equal(rows.length, 1);
+  await call('patient', 'cancel', { id: desk.id, confirmation: 'delete' });
+});
+
+test('replaced visit notes are kept and cannot be altered', async () => {
+  const { id, patient_id, version } = await call('doctor', 'book', visit('09:00'));
+  const save = (version, notes, medicines) => call('doctor', 'set_visit_notes', { id, version, notes, medicines });
+  const history = async () => (await call('doctor', 'patient_record', { id: patient_id })).appointments[0].note_history.map(h => [h.notes, h.medicines]);
+  let saved = await save(version, 'First', 'A');
+  assert.deepEqual(await history(), []);
+  saved = await save(saved.version, 'First', 'A');
+  assert.deepEqual(await history(), []);
+  saved = await save(saved.version, 'Second', 'A');
+  await save(saved.version, '', '');
+  assert.deepEqual(await history(), [['Second', 'A'], ['First', 'A']]);
+  await db.query('savepoint attempt');
+  await assert.rejects(db.query('delete from clinic_private.visit_note_versions'), { code: '42501' });
+  await db.query('rollback to attempt');
+});

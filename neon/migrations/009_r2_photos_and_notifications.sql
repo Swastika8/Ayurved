@@ -1,5 +1,6 @@
 -- Move photo binaries to Cloudflare R2 (with bytea fallback), add notification delivery tracking + Cron actions,
--- and add paged staff snapshot support.
+-- and add paged staff snapshot support. Also limit repeated bookings, link clinic-booked visits to patients
+-- and keep replaced visit notes. Safe to run again on a branch that ran an earlier draft.
 begin;
 
 alter table clinic_private.photos add column if not exists storage_key text;
@@ -20,6 +21,36 @@ alter table clinic_private.notifications add column if not exists provider_id te
 alter table clinic_private.notifications drop constraint if exists notifications_status_check;
 alter table clinic_private.notifications add constraint notifications_status_check check (status in ('preview','sent','failed','void'));
 create index if not exists notifications_dispatch_idx on clinic_private.notifications(created_at) where status='preview';
+create index if not exists patients_email_idx on clinic_private.patients(lower(email)) where email<>'';
+
+-- Text replaced by a later save of the visit notes; append-only like the audit log.
+create table if not exists clinic_private.visit_note_versions (
+  id bigint generated always as identity primary key,
+  visit_id uuid not null references clinic_private.appointments(id),
+  version integer not null,
+  notes text not null,
+  medicines text not null,
+  replaced_by uuid not null,
+  replaced_at timestamptz not null default now(),
+  unique(visit_id,version)
+);
+alter table clinic_private.visit_note_versions enable row level security;
+revoke all on clinic_private.visit_note_versions from public;
+drop trigger if exists visit_note_versions_append_only on clinic_private.visit_note_versions;
+create trigger visit_note_versions_append_only before update or delete or truncate on clinic_private.visit_note_versions
+  for each statement execute function clinic_private.reject_change();
+
+-- Emails for an online booking go to the account that made it, never to an address typed into the form.
+create or replace function clinic_private.notice_destination(p_visit clinic_private.appointments)
+returns text language sql stable security invoker
+set search_path=pg_catalog,clinic_private,pg_temp
+as $$
+  select case when p_visit.channel<>'email' then p.phone
+    when exists(select 1 from clinic_private.staff s where s.user_id=p_visit.requested_by) then p.email
+    else coalesce((select u.email from neon_auth."user" u where u.id=p_visit.requested_by),p.email) end
+  from clinic_private.patients p where p.id=p_visit.patient_id
+$$;
+revoke all on function clinic_private.notice_destination(clinic_private.appointments) from public;
 
 create or replace function clinic_private.dispatch(p_actor uuid, p_session uuid, p_action text, p_data jsonb default '{}')
 returns jsonb language plpgsql security definer
@@ -254,6 +285,19 @@ begin
     raise exception 'Admin access required' using errcode='42501';
   end if;
 
+  -- Visits booked at the clinic appear once the patient signs in with the verified email on their record.
+  if p_action in ('my_patients','my_appointments') and not staff_access then
+    with linked as (
+      insert into clinic_private.patient_access(user_id,patient_id)
+        select actor,p.id from clinic_private.patients p join neon_auth."user" u on u.id=actor
+        where u."emailVerified" is true and p.email<>'' and lower(p.email)=lower(u.email) and p.archived_at is null
+          and exists(select 1 from clinic_private.appointments a join clinic_private.staff s on s.user_id=a.requested_by
+            where a.patient_id=p.id)
+        on conflict do nothing returning patient_id
+    )
+    insert into clinic_private.audit_log(actor_id,action,entity_id) select actor,'patient-access-linked',l.patient_id from linked l;
+  end if;
+
   -- Serializes booking, leave, cancellation, archiving and restoration for this single doctor.
   -- The partial unique index independently prevents duplicate active slots.
   if p_action in ('book','cancel','add_leave','remove_leave','archive_patient','restore','slot_add','slot_edit','slot_remove','slot_week','save_prescription') then
@@ -315,13 +359,11 @@ begin
           where visit_id=visit.id and status='preview'
             and kind in ('appointment-confirmation','appointment-rescheduled','followup-reminder','doctor-leave');
         if visit.visit_type='followup' and booking_date-2>today then
-          select * into patient from clinic_private.patients where id=visit.patient_id;
           insert into clinic_private.notifications(visit_id,kind,channel,destination,due_at)
-            values(visit.id,'followup-reminder',visit.channel,case when visit.channel='email' then patient.email else patient.phone end,booking_date-2);
+            values(visit.id,'followup-reminder',visit.channel,clinic_private.notice_destination(visit),booking_date-2);
         end if;
-        select * into patient from clinic_private.patients where id=visit.patient_id;
         insert into clinic_private.notifications(visit_id,kind,channel,destination)
-          values(visit.id,'appointment-rescheduled',visit.channel,case when visit.channel='email' then patient.email else patient.phone end);
+          values(visit.id,'appointment-rescheduled',visit.channel,clinic_private.notice_destination(visit));
         insert into clinic_private.audit_log(actor_id,action,entity_id) values(actor,'appointment-rescheduled',visit.id);
         return jsonb_build_object('id',visit.id);
       end if;
@@ -346,6 +388,11 @@ begin
       if not staff_access and (select count(*) from clinic_private.appointments where requested_by=actor and status='confirmed'
           and (date+time) at time zone 'Asia/Kolkata'>now())>=3 then
         raise exception 'Upcoming appointment limit reached' using errcode='CL001';
+      end if;
+      -- Cancelled visits count here, so booking and cancelling cannot be repeated without end.
+      if not staff_access and (select count(*) from clinic_private.appointments where requested_by=actor
+          and created_at>now()-interval '24 hours')>=6 then
+        raise exception 'Daily booking limit reached' using errcode='CL002';
       end if;
       booking_date := (p_data->>'date')::date;
       booking_time := (p_data->>'time')::time;
@@ -392,10 +439,10 @@ begin
                coalesce(p_data->>'duration',''),coalesce(p_data->>'history',''),coalesce(p_data->>'allergies',''),booking_minutes)
         returning * into visit;
       insert into clinic_private.notifications(visit_id,kind,channel,destination)
-        values(visit.id,'appointment-confirmation',visit.channel,case when visit.channel='email' then patient.email else patient.phone end);
+        values(visit.id,'appointment-confirmation',visit.channel,clinic_private.notice_destination(visit));
       if visit.visit_type='followup' and booking_date-2>today then
         insert into clinic_private.notifications(visit_id,kind,channel,destination,due_at)
-          values(visit.id,'followup-reminder',visit.channel,case when visit.channel='email' then patient.email else patient.phone end,booking_date-2);
+          values(visit.id,'followup-reminder',visit.channel,clinic_private.notice_destination(visit),booking_date-2);
       end if;
       insert into clinic_private.audit_log(actor_id,action,entity_id) values(actor,'appointment-booked',visit.id);
       return to_jsonb(visit)-'request_data'-'requested_by';
@@ -419,9 +466,8 @@ begin
       if visit.status<>'confirmed' then raise exception 'Only confirmed appointments can be cancelled' using errcode='22023'; end if;
       update clinic_private.appointments set status='cancelled' where id=target;
       update clinic_private.notifications set status='void' where visit_id=target and kind='followup-reminder';
-      select * into patient from clinic_private.patients where id=visit.patient_id;
       insert into clinic_private.notifications(visit_id,kind,channel,destination)
-        values(target,'appointment-cancelled',visit.channel,case when visit.channel='email' then patient.email else patient.phone end);
+        values(target,'appointment-cancelled',visit.channel,clinic_private.notice_destination(visit));
       insert into clinic_private.deletion_log(kind,target_id,actor_id,retain_until) values('appointment',target,actor,(today+interval '4 years')::date);
       insert into clinic_private.audit_log(actor_id,action,entity_id) values(actor,'appointment-cancelled',target);
       return jsonb_build_object('id',target,'status','cancelled');
@@ -442,7 +488,9 @@ begin
       select * into patient from clinic_private.patients where id=target and archived_at is null;
       if not found then raise exception 'Patient unavailable' using errcode='P0002'; end if;
       insert into clinic_private.audit_log(actor_id,action,entity_id) values(actor,'patient-record-viewed',target);
-      return jsonb_build_object('patient',to_jsonb(patient),'appointments',coalesce((select jsonb_agg(to_jsonb(v)-'request_data'-'requested_by'||jsonb_build_object('concern',coalesce(v.request_data->>'concern','')) order by date desc,time desc)
+      return jsonb_build_object('patient',to_jsonb(patient),'appointments',coalesce((select jsonb_agg(to_jsonb(v)-'request_data'-'requested_by'||jsonb_build_object('concern',coalesce(v.request_data->>'concern',''),
+          'note_history',coalesce((select jsonb_agg(jsonb_build_object('notes',n.notes,'medicines',n.medicines,'replaced_at',n.replaced_at) order by n.version desc)
+            from clinic_private.visit_note_versions n where n.visit_id=v.id),'[]')) order by date desc,time desc)
         from clinic_private.appointments v where patient_id=target),'[]'),'prescriptions',coalesce((select jsonb_agg(to_jsonb(r)-'strokes' order by created_at desc)
         from clinic_private.prescriptions r where patient_id=target),'[]'));
     when 'staff_appointments' then
@@ -461,6 +509,11 @@ begin
       else
         if visit.version is distinct from (p_data->>'version')::integer then
           raise exception 'Visit changed since it was opened' using errcode='40001';
+        end if;
+        if (visit.notes<>'' or visit.medicines<>'') and (visit.notes<>coalesce(p_data->>'notes',visit.notes)
+            or visit.medicines<>coalesce(p_data->>'medicines',visit.medicines)) then
+          insert into clinic_private.visit_note_versions(visit_id,version,notes,medicines,replaced_by)
+            values(visit.id,visit.version,visit.notes,visit.medicines,actor);
         end if;
         update clinic_private.appointments set version=version+1,notes=coalesce(p_data->>'notes',notes),medicines=coalesce(p_data->>'medicines',medicines)
           where id=target returning * into visit;
@@ -510,7 +563,7 @@ begin
       insert into clinic_private.leaves(start_date,end_date,reason,created_by) values(start_day,end_day,coalesce(p_data->>'reason',''),actor)
         returning * into leave_row;
       insert into clinic_private.notifications(visit_id,kind,channel,destination)
-        select v.id,'doctor-leave',v.channel,case when v.channel='email' then p.email else p.phone end
+        select v.id,'doctor-leave',v.channel,clinic_private.notice_destination(v)
         from clinic_private.appointments v join clinic_private.patients p on p.id=v.patient_id
         where v.status='confirmed' and v.date between start_day and end_day;
       insert into clinic_private.audit_log(actor_id,action,entity_id) values(actor,'leave-added',leave_row.id);
@@ -573,7 +626,7 @@ begin
         end if;
         update clinic_private.leaves set archived_at=null where id=archive.target_id;
         insert into clinic_private.notifications(visit_id,kind,channel,destination)
-          select v.id,'doctor-leave',v.channel,case when v.channel='email' then p.email else p.phone end
+          select v.id,'doctor-leave',v.channel,clinic_private.notice_destination(v)
           from clinic_private.appointments v join clinic_private.patients p on p.id=v.patient_id
           where v.status='confirmed' and v.date between leave_row.start_date and leave_row.end_date;
       else

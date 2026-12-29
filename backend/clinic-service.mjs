@@ -86,6 +86,7 @@ function databaseError(error) {
   if (code === '28000') return new HttpError(401, 'Your session has expired.');
   if (code === '42501') return new HttpError(403, 'Access denied.');
   if (code === 'CL001') return new HttpError(429, 'You already have 3 upcoming appointments. Cancel one before booking another, or call the clinic.');
+  if (code === 'CL002') return new HttpError(429, 'You have reached the limit of 6 bookings in 24 hours. Please try again later or call the clinic.');
   if (code === '23505' || code === '23P01' || code === '40001') return new HttpError(409, 'Conflict. Refresh the data before retrying.');
   if (code === 'P0002') return new HttpError(404, 'Record unavailable.');
   if (typeof code === 'string' && (code.startsWith('22') || code.startsWith('23'))) {
