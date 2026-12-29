@@ -1,3 +1,5 @@
+// shortcut: the number is set here, 10 digits, and hidden while empty; add it to site settings when staff need to edit it.
+export const CLINIC_PHONE = '';
 export const STORAGE_KEY = 'swasthyam-demo-v2';
 export const escapeHTML = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 export function indiaDate(now = new Date()) {

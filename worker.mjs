@@ -46,10 +46,10 @@ export default {
     }
     if (url.pathname.startsWith('/api/clinic/')) {
       try {
-        // Guards login codes, the daily email quota and passwords against repeated attempts.
-        if (/^\/api\/clinic\/auth\/(sign-in|email-otp)\//.test(url.pathname) &&
-            !(await env.AUTH_LIMIT.limit({ key: request.headers.get('cf-connecting-ip') || 'unknown' })).success) {
-          return Response.json({ error: 'Too many attempts. Wait a minute and try again.' }, {
+        // AUTH_LIMIT guards login codes, the daily email quota and passwords; API_LIMIT guards the database.
+        const limiter = /^\/api\/clinic\/auth\/(sign-in|email-otp)\//.test(url.pathname) ? env.AUTH_LIMIT : env.API_LIMIT;
+        if (!(await limiter.limit({ key: request.headers.get('cf-connecting-ip') || 'unknown' })).success) {
+          return Response.json({ error: 'Too many requests. Wait a minute and try again.' }, {
             status: 429, headers: { 'Cache-Control': 'no-store' }
           });
         }

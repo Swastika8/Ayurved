@@ -2,13 +2,14 @@
 // CLINIC_TEST_DATABASE_URL must be the owner URL of a disposable Neon branch.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { randomUUID as uuid } from 'node:crypto';
+import { createHmac, randomUUID as uuid } from 'node:crypto';
 import pg from 'pg';
 
 const connectionString = process.env.CLINIC_TEST_DATABASE_URL;
 if (!connectionString) throw new Error('Set CLINIC_TEST_DATABASE_URL to a disposable branch.');
 const db = new pg.Client({ connectionString });
 const users = {};
+let secondStep; // neon/paused/staff_second_step.sql is applied
 const day = '2027-06-14', other = '2027-06-15';
 
 const call = async (user, action, data = {}) =>
@@ -30,11 +31,15 @@ const notices = async (id, kind) => (await db.query(
 test.before(async () => {
   await db.connect();
   await db.query('begin');
+  secondStep = (await db.query(`select to_regclass('clinic_private.staff_second_step') is not null as applied`)).rows[0].applied;
   for (const [name, role] of [['patient'], ['rival'], ['doctor', 'doctor'], ['admin', 'admin']]) {
     const user = users[name] = { id: uuid(), session: uuid() };
     await db.query('insert into neon_auth."user"(id,name,email,"emailVerified") values($1,$2,$3,false)', [user.id, name, `${user.id}@example.com`]);
     await db.query(`insert into neon_auth."session"(id,"expiresAt",token,"updatedAt","userId") values($1,now()+interval '1 hour',$2,now(),$3)`, [user.session, uuid(), user.id]);
-    if (role) await db.query('insert into clinic_private.staff(user_id,role) values($1,$2)', [user.id, role]);
+    if (role) {
+      await db.query('insert into clinic_private.staff(user_id,role) values($1,$2)', [user.id, role]);
+      if (secondStep) await db.query('insert into clinic_private.staff_verified_sessions(session_id,user_id) values($1,$2)', [user.session, user.id]);
+    }
   }
 });
 test.after(async () => {
@@ -207,4 +212,143 @@ test('rescheduling replaces pending confirmation with a single current update', 
   await call('doctor', 'slot_edit', { id: await slot('09:00'), date: other, time: '09:00', confirmation: 'delete', visit_id: id });
   const due = await call(null, 'due_notifications', { internal: 'cron', channels: ['sms'] });
   assert.deepEqual(due.filter(n => n.visit_id === id).map(n => [n.kind,n.visit_date]), [['appointment-rescheduled',other]]);
+});
+
+test('cancelling does not reset the daily booking limit; staff are not limited', async () => {
+  const request = visit('09:00');
+  for (let i = 0; i < 6; i++) {
+    const { id } = await call('patient', 'book', i ? visit('09:00') : request);
+    await call('patient', 'cancel', { id, confirmation: 'delete' });
+  }
+  await fails('CL002', 'patient', 'book', visit('09:00'));
+  assert.equal((await call('patient', 'book', request)).status, 'cancelled');
+  await db.query(`update clinic_private.appointments set created_at=now()-interval '25 hours' where requested_by=$1`, [users.patient.id]);
+  await call('patient', 'book', visit('09:00'));
+  for (const time of ['09:30', '10:00', '10:30', '11:00', '11:30', '14:00', '14:30']) await call('doctor', 'book', visit(time));
+});
+
+test('online booking emails go only to the account that booked; staff bookings use the patient email', async () => {
+  const destinations = async id => (await db.query('select distinct destination from clinic_private.notifications where visit_id=$1', [id])).rows.map(r => r.destination);
+  const typed = { channel: 'email', email: 'stranger@example.com', visit_type: 'followup' };
+  const online = await call('patient', 'book', visit('09:00', typed));
+  const desk = await call('doctor', 'book', visit('09:30', typed));
+  const phone = await call('patient', 'book', visit('10:00'));
+  await call('doctor', 'add_leave', { start: day, end: day, confirmation: 'delete' });
+  await call('doctor', 'slot_edit', { id: await slot('09:00'), date: other, time: '09:00', confirmation: 'delete', visit_id: online.id });
+  for (const { id } of [online, desk, phone]) await call('doctor', 'cancel', { id, confirmation: 'delete' });
+  assert.deepEqual(await destinations(online.id), [users.patient.id + '@example.com']);
+  assert.deepEqual(await destinations(desk.id), ['stranger@example.com']);
+  assert.deepEqual(await destinations(phone.id), ['9000000123']);
+});
+
+test('clinic-booked visits reach only the verified owner of the recorded email', async () => {
+  const email = users.patient.id.toUpperCase() + '@example.com';
+  const desk = await call('doctor', 'book', visit('09:00', { email }));
+  const online = await call('rival', 'book', visit('09:30', { email }));
+  const mine = async user => (await call(user, 'snapshot')).appointments.map(v => v.id);
+  assert.deepEqual(await mine('patient'), []);
+  await db.query('update neon_auth."user" set "emailVerified"=true where id=any($1)', [[users.patient.id, users.rival.id]]);
+  assert.deepEqual(await mine('patient'), [desk.id]);
+  assert.deepEqual(await mine('patient'), [desk.id]);
+  assert.deepEqual(await mine('rival'), [online.id]);
+  const { rows } = await db.query(`select 1 from clinic_private.audit_log where action='patient-access-linked' and entity_id=$1`, [desk.patient_id]);
+  assert.equal(rows.length, 1);
+  await call('patient', 'cancel', { id: desk.id, confirmation: 'delete' });
+});
+
+test('replaced visit notes are kept and cannot be altered', async () => {
+  const { id, patient_id, version } = await call('doctor', 'book', visit('09:00'));
+  const save = (version, notes, medicines) => call('doctor', 'set_visit_notes', { id, version, notes, medicines });
+  const history = async () => (await call('doctor', 'patient_record', { id: patient_id })).appointments[0].note_history.map(h => [h.notes, h.medicines]);
+  let saved = await save(version, 'First', 'A');
+  assert.deepEqual(await history(), []);
+  saved = await save(saved.version, 'First', 'A');
+  assert.deepEqual(await history(), []);
+  saved = await save(saved.version, 'Second', 'A');
+  await save(saved.version, '', '');
+  assert.deepEqual(await history(), [['Second', 'A'], ['First', 'A']]);
+  await db.query('savepoint attempt');
+  await assert.rejects(db.query('delete from clinic_private.visit_note_versions'), { code: '42501' });
+  await db.query('rollback to attempt');
+});
+
+// What an authenticator app would show for this setup key, by the database clock.
+async function appCode(secret, drift = 0) {
+  const bits = [...secret].map(c => 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'.indexOf(c).toString(2).padStart(5, '0')).join('');
+  const { rows: [{ step }] } = await db.query('select floor(extract(epoch from now())/30)::int step');
+  const counter = Buffer.alloc(8);
+  counter.writeBigInt64BE(BigInt(step + drift));
+  const mac = createHmac('sha1', Buffer.from(bits.match(/.{8}/g).map(b => parseInt(b, 2)))).update(counter).digest();
+  return String((mac.readUInt32BE(mac[19] & 15) & 0x7fffffff) % 1000000).padStart(6, '0');
+}
+const newSession = async (user, name) => {
+  users[name] = { id: users[user].id, session: uuid() };
+  await db.query(`insert into neon_auth."session"(id,"expiresAt",token,"updatedAt","userId") values($1,now()+interval '1 hour',$2,now(),$3)`,
+    [users[name].session, uuid(), users[name].id]);
+};
+
+test('staff get no staff access until the session passes the second step', async t => {
+  if (!secondStep) return t.skip('paused');
+  await newSession('admin', 'laptop');
+  assert.deepEqual(await call('laptop', 'me'), { user_id: users.admin.id, role: 'patient', second_step: 'setup' });
+  for (const action of ['search_patients', 'export', 'my_patients', 'book', 'audit']) await fails('28000', 'laptop', action);
+  const seen = await call('laptop', 'snapshot', { paged: true });
+  assert.equal(seen.user, null);
+  assert.deepEqual(seen.patients, []);
+
+  const { secret, email } = await call('laptop', 'second_step_setup');
+  assert.match(secret, /^[A-Z2-7]{32}$/);
+  assert.equal(email, users.admin.id + '@example.com');
+  assert.equal((await call('laptop', 'second_step_setup')).secret, secret);
+  const code = await appCode(secret);
+  assert.deepEqual(await call('laptop', 'second_step_verify', { code }), { user_id: users.admin.id, role: 'admin' });
+  assert.equal((await call('laptop', 'snapshot', { paged: true })).user.role, 'admin');
+  await call('laptop', 'audit');
+
+  // Another session starts over, cannot see the key again and cannot reuse the code.
+  await newSession('admin', 'phone');
+  assert.equal((await call('phone', 'me')).second_step, 'code');
+  await fails('23505', 'phone', 'second_step_setup');
+  assert.deepEqual(await call('phone', 'second_step_verify', { code }), { refused: 'code' });
+  await fails('28000', 'phone', 'audit');
+  assert.equal((await call('phone', 'second_step_verify', { code: await appCode(secret, 1) })).role, 'admin');
+  await fails('22023', 'patient', 'second_step_setup');
+});
+
+test('a setup key seen by one session cannot be confirmed by another', async t => {
+  if (!secondStep) return t.skip('paused');
+  await newSession('admin', 'thief');
+  await newSession('admin', 'owner');
+  const stolen = (await call('thief', 'second_step_setup')).secret;
+  assert.deepEqual(await call('owner', 'second_step_verify', { code: await appCode(stolen) }), { refused: 'setup' });
+  const { secret } = await call('owner', 'second_step_setup');
+  assert.notEqual(secret, stolen);
+  assert.deepEqual(await call('thief', 'second_step_verify', { code: await appCode(secret) }), { refused: 'setup' });
+  assert.equal((await call('owner', 'second_step_verify', { code: await appCode(secret) })).role, 'admin');
+});
+
+test('five wrong codes lock the second step for 15 minutes', async t => {
+  if (!secondStep) return t.skip('paused');
+  await newSession('admin', 'laptop');
+  const { secret } = await call('laptop', 'second_step_setup');
+  const guess = code => call('laptop', 'second_step_verify', { code });
+  for (let i = 0; i < 4; i++) assert.deepEqual(await guess('wrong'), { refused: 'code' });
+  assert.deepEqual(await guess(null), { refused: 'locked' });
+  assert.deepEqual(await guess(await appCode(secret)), { refused: 'locked' });
+  await db.query(`update clinic_private.staff_second_step set locked_until=now()-interval '1 second' where user_id=$1`, [users.admin.id]);
+  assert.equal((await guess(await appCode(secret))).role, 'admin');
+});
+
+test('follow-up reminders wait while the doctor is on leave that day', async () => {
+  const { id } = await call('doctor', 'book', visit('09:00', { visit_type: 'followup', channel: 'email', email: 'gap@example.com' }));
+  await db.query(`update clinic_private.notifications set due_at=current_date-1 where visit_id=$1 and kind='followup-reminder'`, [id]);
+  const due = async () => {
+    await db.query('update clinic_private.notifications set claim_until=null,claim_id=null where visit_id=$1', [id]);
+    return (await call(null, 'due_notifications', { internal: 'cron', channels: ['email'] })).filter(n => n.visit_id === id).map(n => n.kind).sort();
+  };
+  assert.deepEqual(await due(), ['appointment-confirmation', 'followup-reminder']);
+  const leave = await call('doctor', 'add_leave', { start: day, end: day, confirmation: 'delete' });
+  assert.deepEqual(await due(), ['appointment-confirmation', 'doctor-leave']);
+  await call('doctor', 'remove_leave', { id: leave.id, confirmation: 'delete' });
+  assert.deepEqual(await due(), ['appointment-confirmation', 'followup-reminder']);
 });

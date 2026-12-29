@@ -13,12 +13,15 @@ async function ensureConnected() {
   if (!await configured) throw new clinic.ClinicApiError(404, 'The clinic backend is not configured.');
 }
 
+// Staff who still owe the second step count as signed out everywhere except the second-step screen.
+const signedInUser=me=>me.second_step?null:{id:me.user_id,role:me.role};
+
 async function identity() {
   try {
-    const user = await clinic.getIdentity();
-    return {id:user.user_id,role:user.role};
+    const me = await clinic.getIdentity();
+    return {user:signedInUser(me),secondStep:me.second_step||''};
   } catch(error) {
-    if(error.status === 401) return null;
+    if(error.status === 401) return {user:null,secondStep:''};
     throw error;
   }
 }
@@ -48,7 +51,7 @@ function mapPrescription(row, state) {
 }
 
 async function readState(scheduleDate,expected) {
-  const signedIn=await identity();
+  const {user:signedIn,secondStep}=await identity();
   if(expected && signedIn?.id!==expected) throw new clinic.ClinicApiError(401,'The browser session has changed.');
   const raw=await clinic.rpc('snapshot',{paged:true},signedIn?.id||null);
   if(signedIn && raw.user?.id!==signedIn.id) throw new clinic.ClinicApiError(401,'Your clinic session has expired.');
@@ -81,7 +84,7 @@ async function readState(scheduleDate,expected) {
   state.slots=raw.user&&raw.user.role!=='patient'
     ? await clinic.rpc('slot_list',{...weekRange(scheduleDate),staff:true},raw.user.id):[];
   if(!lastSnapshot||BigInt(raw.revision)>=BigInt(lastSnapshot.revision)) lastSnapshot={...raw,state};
-  return {user:raw.user,state,revision:raw.revision};
+  return {user:raw.user,state,revision:raw.revision,secondStep};
 }
 
 async function action(name,data,actor) {
@@ -133,7 +136,7 @@ async function action(name,data,actor) {
 export async function request(path,data={}) {
   await ensureConnected();
   if(path==='state') return readState(data.scheduleDate);
-  if(path==='session') return {user:await identity()};
+  if(path==='session') return {user:(await identity()).user};
   if(path==='prescription') return clinic.rpc('prescription',data,lastSnapshot?.user?.id);
   if(path==='patients/search') return {patients:await clinic.rpc('search_patients',{query:data.query||'',offset:data.offset||0},lastSnapshot?.user?.id)};
   if(path==='patient/record'){
@@ -151,7 +154,16 @@ export async function request(path,data={}) {
   if(path==='auth/code') return clinic.sendCode(data.email);
   if(path==='auth/login'||path==='auth/verify'){
     const auth=path==='auth/login'?await clinic.login(data.email,data.password):await clinic.verifyCode(data.email,data.otp);
-    return {user:{id:auth.user_id,role:auth.role}};
+    return {user:signedInUser(auth)};
+  }
+  if(path==='auth/second-step-setup') return clinic.rpc('second_step_setup',{},null);
+  if(path==='auth/second-step'){
+    const me=await clinic.rpc('second_step_verify',{code:data.otp},null);
+    if(me.refused) throw new clinic.ClinicApiError(400,{
+      locked:'Too many wrong codes. Wait 15 minutes, then try again.',
+      setup:'Setup was started again on another device. Reload this page to get a new key.'
+    }[me.refused]||'That code is wrong or was already used. Wait for the next code and try again.');
+    return {user:signedInUser(me)};
   }
   if(path==='auth/logout'){
     clinic.setExpectedUser(lastSnapshot?.user?.id||null);
