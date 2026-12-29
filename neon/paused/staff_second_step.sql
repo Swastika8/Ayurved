@@ -1,5 +1,4 @@
--- PAUSED for testing (29 December 2026): do not apply yet. Staff sign in with email and password only.
--- To switch on, move this file to neon/migrations with the next free number and apply it. Needed before real patient data.
+-- Optional until launch, required before real patient data. To switch on, move this file to neon/migrations with the next free number and apply it.
 --
 -- Staff sessions need a code from an authenticator app (TOTP, RFC 6238) before they get any staff access.
 -- From here on `dispatch` is only the gate and the clinic logic is `dispatch_verified`: later migrations must

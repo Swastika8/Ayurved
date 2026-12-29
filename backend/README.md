@@ -41,7 +41,7 @@ The Node API verifies the branch-issued JWT signature, expiry, issuer, audience 
 - Doctor: has full Admin rights (migration 008), so enroll doctors as `admin`. The approved main Google account is enrolled when it first signs in with a verified Google identity. Staff enrollment requires a Google-created account without a pre-existing password identity.
 - Admin: website management, exports, audit and restoration require a separate operator-approved enrollment.
 
-**The staff authenticator step is paused for testing.** Staff currently sign in with email and password only. The step is ready in `neon/paused/staff_second_step.sql` and must be on before real patient data is used. To switch it on, deploy this website, move that file into `neon/migrations` with the next free number and apply it. After that, change `clinic_private.dispatch_verified`, not `dispatch`, and never run an earlier migration again.
+The staff authenticator step is in `neon/paused/staff_second_step.sql` and is required before real patient data is used. To switch it on, deploy this website, move that file into `neon/migrations` with the next free number and apply it. After that, change `clinic_private.dispatch_verified`, not `dispatch`, and never run an earlier migration again.
 
 Once on, staff also need a 6-digit code from an authenticator app in every new session. The database enforces this: until the code is accepted, `dispatch` gives a staff account only public data. The first staff sign-in shows a setup key, so each person should set theirs up straight away. Five wrong codes lock the step for 15 minutes. For a lost phone, confirm who is asking, then run as the database owner:
 
@@ -71,7 +71,7 @@ In the Neon project open Tables, select branch main, database swasthyam, and sch
 | Soft deletion and restoration | deletion_log, site_archives | Admin |
 | Export and activity trail | audit_log | Admin |
 | Staff permissions | staff, staff_enrollments | Operator-managed enrollment |
-| Staff second step | staff_second_step, staff_verified_sessions | Paused, not created yet |
+| Staff second step | staff_second_step, staff_verified_sessions | None; checked inside dispatch |
 | Authentication | neon_auth.user, neon_auth.session, neon_auth.account | Neon Auth |
 
 The booking transaction lock, range exclusion constraint and unique booking request identifier protect slot allocation against overlapping reservations and retried requests. The initial slot schedule covers the next 366 days. A 45-minute consultation reserves two 30-minute slots, and a 75-minute consultation reserves three. Staff can modify the schedule.
