@@ -10,6 +10,8 @@
 - Database: swasthyam
 - [Open the Neon project](https://console.neon.tech/app/projects/delicate-salad-72832286)
 
+Migration 010_no_reminders_on_leave.sql holds follow-up reminders for days the doctor is on leave; it patches `dispatch`, so later edits must start from the function in the database, not from 009.
+
 Migrations 001 through 008 were previously applied. Apply the updated `neon/migrations/009_r2_photos_and_notifications.sql` before deploying this Worker, including on branches that ran an earlier draft of 009. It adds R2 photo keys, paged staff records, notification leases, booking limits, patient links for clinic-booked visits and visit note history. Migration 008_doctor_is_admin.sql gives the doctor full Admin rights. Migration 007_safer_records.sql prevents merged patients, misdirected reschedules and lost visit notes. Migration 006_immutable_records.sql makes the audit log append-only and saved prescriptions immutable through triggers. Migration 005_updated_frontend.sql integrates the teammate's latest frontend: editable availability, longer consultations and rescheduling. It preserves earlier appointments and patient records, assigning older appointments a 30-minute duration. The previous Supabase clinic project remains paused and its data was not imported.
 
 ## Run locally
@@ -39,6 +41,15 @@ The Node API verifies the branch-issued JWT signature, expiry, issuer, audience 
 - Doctor: has full Admin rights (migration 008), so enroll doctors as `admin`. The approved main Google account is enrolled when it first signs in with a verified Google identity. Staff enrollment requires a Google-created account without a pre-existing password identity.
 - Admin: website management, exports, audit and restoration require a separate operator-approved enrollment.
 
+**The staff authenticator step is paused for testing.** Staff currently sign in with email and password only. The step is ready in `neon/paused/staff_second_step.sql` and must be on before real patient data is used. To switch it on, deploy this website, move that file into `neon/migrations` with the next free number and apply it. After that, change `clinic_private.dispatch_verified`, not `dispatch`, and never run an earlier migration again.
+
+Once on, staff also need a 6-digit code from an authenticator app in every new session. The database enforces this: until the code is accepted, `dispatch` gives a staff account only public data. The first staff sign-in shows a setup key, so each person should set theirs up straight away. Five wrong codes lock the step for 15 minutes. For a lost phone, confirm who is asking, then run as the database owner:
+
+~~~sql
+delete from clinic_private.staff_verified_sessions where user_id='<staff user id>';
+delete from clinic_private.staff_second_step where user_id='<staff user id>';
+~~~
+
 Patients sign in with a 6-digit email code or Google; both prove the email address. Password sign-in remains for existing accounts, and the site no longer offers password registration. Neon Auth must have `--require-email-verification true` and `--disable-sign-up false`: disabling sign-up also silently stops codes for new patients. The clinic-approved main Google account has claimed its Doctor enrollment. Staff activation uses verified Google identities. Admin enrollment still requires operator approval.
 
 ## Database tables
@@ -60,6 +71,7 @@ In the Neon project open Tables, select branch main, database swasthyam, and sch
 | Soft deletion and restoration | deletion_log, site_archives | Admin |
 | Export and activity trail | audit_log | Admin |
 | Staff permissions | staff, staff_enrollments | Operator-managed enrollment |
+| Staff second step | staff_second_step, staff_verified_sessions | Paused, not created yet |
 | Authentication | neon_auth.user, neon_auth.session, neon_auth.account | Neon Auth |
 
 The booking transaction lock, range exclusion constraint and unique booking request identifier protect slot allocation against overlapping reservations and retried requests. The initial slot schedule covers the next 366 days. A 45-minute consultation reserves two 30-minute slots, and a 75-minute consultation reserves three. Staff can modify the schedule.
