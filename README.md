@@ -22,11 +22,16 @@ Open [the local website](http://127.0.0.1:4173/). The current workspace has its 
 - frontend/public — HTML, styles, images and browser modules from the team's latest frontend.
 - frontend/public/account.mjs — integration layer for the team's account, state, booking and staff actions.
 - frontend/public/clinic-client.mjs — Neon Auth and authenticated API client.
+- mobile/ — Capacitor wrapper, mobile build scripts and native project files. See [mobile setup](mobile/README.md).
 - backend/clinic-api.mjs — Node HTTP API and official Neon Auth proxy.
 - neon/migrations — database schema and clinic functions, including the latest scheduling migration.
 - tests — frontend and clinic-domain tests.
 
 See [the backend guide](backend/README.md) for the exact Neon project, migration history, table guide and setup.
+
+## Mobile app
+
+The Android app packages the same `frontend/public` source as the web project. Mobile dependencies and native build files live in `mobile/`. Build and sync with `npm --prefix mobile run sync:android` after installing both sets of dependencies. See [mobile setup](mobile/README.md) for building the APK and testing the connected clinic site.
 
 ## Cloudflare Workers
 

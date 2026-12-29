@@ -1,0 +1,29 @@
+{
+  "name": "swasthyam-mobile",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Capacitor mobile application for Swasthyam Ayurvedic Hospital",
+  "scripts": {
+    "build:web": "node scripts/prepare-web.mjs",
+    "sync": "npm run build:web && cap sync",
+    "sync:android": "npm run build:web && cap sync android",
+    "open:android": "cap open android",
+    "run:android": "npm run sync:android && cap run android",
+    "build:android": "npm run sync:android && node scripts/build-android.mjs",
+    "add:ios": "npm run build:web && cap add ios --packagemanager SPM",
+    "sync:ios": "npm run build:web && cap sync ios",
+    "open:ios": "cap open ios"
+  },
+  "engines": {
+    "node": ">=22.14.0"
+  },
+  "dependencies": {
+    "@capacitor/android": "8.7.2",
+    "@capacitor/core": "8.7.2",
+    "@capacitor/ios": "8.7.2"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "8.7.2",
+    "typescript": "5.9.3"
+  }
+}
